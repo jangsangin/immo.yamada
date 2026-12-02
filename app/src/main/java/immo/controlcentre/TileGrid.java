@@ -11,12 +11,14 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 import android.widget.ScrollView;
@@ -48,6 +50,9 @@ final class TileGrid extends ViewGroup {
     private final Runnable finishResize = this::finishResize;
     private final Runnable continueDragScroll = this::scrollWhileDragging;
     private final Runnable previewOccupiedDrop = this::previewOccupiedDrop;
+    private final Runnable restoreAncestorClipping = this::restoreAncestorClipping;
+    private final List<Runnable> clipRestorers = new ArrayList<>();
+    private static final long CLIP_RESTORE_DELAY_MS = 450;
     private final List<TileView> views = new ArrayList<>();
     private final List<TileLayout.Cell> occupied = new ArrayList<>();
     private final Paint emptyCell = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -186,6 +191,8 @@ final class TileGrid extends ViewGroup {
     }
 
     void dispose() {
+        removeCallbacks(restoreAncestorClipping);
+        restoreAncestorClipping();
         setListening(false);
         for (TileView view : views) {
             view.cancelMotion();
@@ -287,6 +294,7 @@ final class TileGrid extends ViewGroup {
         TileView view = at(event.getX(), event.getY());
         if (view == null) return false;
         gesture = view;
+        releaseAncestorClipping();
         view.cancelMotion();
         downX = event.getX();
         downY = event.getY();
@@ -394,6 +402,83 @@ final class TileGrid extends ViewGroup {
         lockGesture(false);
         postDelayed(finishResize, 850);
         return true;
+    }
+
+    // 끌거나 크기를 바꾸는 타일이 패널 테두리·스크롤 영역 밖으로 나가도 보이도록
+    // 화면 루트까지 모든 상위 뷰의 잘라내기를 잠시 끈다.
+    private void releaseAncestorClipping() {
+        removeCallbacks(restoreAncestorClipping);
+        lifted = gesture;
+        invalidate();
+        if (getParent() instanceof View parentView) parentView.invalidate();
+        if (!clipRestorers.isEmpty()) return;
+        if (getParent() instanceof Scroller scroller) {
+            scroller.setDragOverflow(true);
+            clipRestorers.add(() -> scroller.setDragOverflow(false));
+        }
+        ViewParent parent = getParent();
+        unclip(this);
+        while (parent instanceof ViewGroup group) {
+            unclip(group);
+            parent = group.getParent();
+        }
+    }
+
+    private void unclip(ViewGroup group) {
+        boolean children = group.getClipChildren();
+        boolean padding = group.getClipToPadding();
+        boolean outline = group.getClipToOutline();
+        Rect bounds = group.getClipBounds();
+        if (!children && !padding && !outline && bounds == null) return;
+        group.setClipChildren(false);
+        group.setClipToPadding(false);
+        group.setClipToOutline(false);
+        group.setClipBounds(null);
+        group.invalidate();
+        clipRestorers.add(() -> {
+            group.setClipChildren(children);
+            group.setClipToPadding(padding);
+            group.setClipToOutline(outline);
+            group.setClipBounds(bounds);
+            group.invalidate();
+        });
+    }
+
+    private void restoreAncestorClipping() {
+        if (gesture != null) return;
+        for (int i = clipRestorers.size() - 1; i >= 0; i--) {
+            try {
+                clipRestorers.get(i).run();
+            } catch (RuntimeException error) {
+                Log.w(ControlCentreModule.TAG, "Unable to restore panel clipping", error);
+            }
+        }
+        clipRestorers.clear();
+        lifted = null;
+        invalidate();
+    }
+
+    private boolean liftedPass;
+    private View lifted;
+
+    private boolean liftsGesture() {
+        return lifted != null && lifted.getParent() == this && getParent() instanceof Scroller;
+    }
+
+    @Override protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+        // 끄는 중인 타일은 스크롤러가 잘라내기 바깥에서 따로 그린다.
+        if (child == lifted && !liftedPass && liftsGesture()) return false;
+        return super.drawChild(canvas, child, drawingTime);
+    }
+
+    void drawLiftedTile(Canvas canvas, long drawingTime) {
+        if (!liftsGesture()) return;
+        liftedPass = true;
+        try {
+            super.drawChild(canvas, lifted, drawingTime);
+        } finally {
+            liftedPass = false;
+        }
     }
 
     private void lockGesture(boolean lock) {
@@ -600,6 +685,9 @@ final class TileGrid extends ViewGroup {
         dropCell = null;
         animateLayout = true;
         lockGesture(false);
+        // 제자리로 돌아가는 애니메이션이 끝난 뒤에 원래 클리핑을 되돌린다.
+        removeCallbacks(restoreAncestorClipping);
+        postDelayed(restoreAncestorClipping, CLIP_RESTORE_DELAY_MS);
         view.invalidate();
         invalidate();
         requestLayout();
@@ -703,6 +791,14 @@ final class TileGrid extends ViewGroup {
     }
 
     static final class Scroller extends ScrollView {
+        private boolean dragOverflow;
+
+        void setDragOverflow(boolean overflow) {
+            if (dragOverflow == overflow) return;
+            dragOverflow = overflow;
+            invalidate();
+        }
+
         private final int slop;
         private final Rect drawBounds = new Rect();
         private float startX, startY, rawStartX, rawStartY;
@@ -786,6 +882,13 @@ final class TileGrid extends ViewGroup {
             canvas.clipRect(drawBounds.left, getScrollY(), drawBounds.right, getScrollY() + getHeight());
             super.dispatchDraw(canvas);
             canvas.restoreToCount(save);
+            // 끌고 있는 타일만 스크롤 영역 잘라내기 밖에서 한 번 더(맨 위에) 그린다.
+            if (dragOverflow && getChildCount() > 0 && getChildAt(0) instanceof TileGrid grid) {
+                int lifted = canvas.save();
+                canvas.translate(grid.getLeft() - grid.getScrollX(), grid.getTop() - grid.getScrollY());
+                grid.drawLiftedTile(canvas, getDrawingTime());
+                canvas.restoreToCount(lifted);
+            }
         }
     }
 
