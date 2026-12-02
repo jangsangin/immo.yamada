@@ -173,10 +173,19 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         loadSetting();
     }
 
+    private String lastReason = "";
+    private void why(String reason) {
+        if (!reason.equals(lastReason)) {
+            lastReason = reason;
+            Log.i(ControlCentreModule.TAG, "[dbg] state: " + reason);
+        }
+    }
+
     private void loadSetting() {
         if (closed) return;
         try {
             enabled = settings.getBoolean(PanelSettings.ENABLED, false);
+            Log.i(ControlCentreModule.TAG, "[dbg] loadSetting enabled=" + enabled);
         } catch (RuntimeException error) {
             Log.w(ControlCentreModule.TAG, "Unable to read the grid setting", error);
         }
@@ -192,6 +201,10 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
                     && !api.disabled.getBoolean(controller)
                     && !Boolean.TRUE.equals(api.flowValue.invoke(api.specialMode.invoke(api.specialModeProvider)));
             if (!eligible) {
+                why("not eligible: enabled=" + enabled + " locked=" + keyguard.isDeviceLocked()
+                        + " orientation=" + root.getResources().getConfiguration().orientation
+                        + " qsDisabled=" + api.disabled.getBoolean(controller)
+                        + " superPowerSave=" + api.flowValue.invoke(api.specialMode.invoke(api.specialModeProvider)));
                 deactivate();
                 return true;
             }
@@ -201,6 +214,9 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
                 lastState = state;
             }
             if (unsupported || !grid.hasTiles() || (sliderPair != null && sliderPair.failed())) {
+                why("tiles problem: unsupported=" + unsupported + " hasTiles=" + grid.hasTiles()
+                        + " sliderFailed=" + (sliderPair != null && sliderPair.failed())
+                        + " entries=" + entries.size());
                 deactivate();
                 return true;
             }
@@ -218,12 +234,14 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
             int bottom = Math.min(tilePanel.getHeight() - tilePanel.getPaddingBottom(),
                     root.getHeight() - panelTop - dp(28));
             if (top < 0 || bottom - top < dp(80)) {
+                why("geometry: top=" + top + " bottom=" + bottom + " panelTop=" + panelTop
+                        + " rootH=" + root.getHeight() + " panelH=" + tilePanel.getHeight());
                 if (!horizontalSwipe) deactivate();
                 return true;
             }
             int width = Math.min(root.getWidth() - 2 * dp(32),
                     tilePanel.getWidth() - tilePanel.getPaddingLeft() - tilePanel.getPaddingRight());
-            if (width <= 0) return true;
+            if (width <= 0) { why("width<=0"); return true; }
             int topMargin = Math.max(0, top - tilePanel.getPaddingTop());
             if (mountParams.topMargin != topMargin || mountParams.height != bottom - top
                     || mountParams.width != width) {
@@ -234,6 +252,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
             }
             scroll.setCatalogOpen(adding);
             grid.setEditing(editing && !adding);
+            why("eligible -> activate (tiles=" + entries.size() + ")");
             activate();
             grid.setListening(root.isShown() && tilePanel.isShown());
             if (root.isShown()) mirrorVerticalRows(editing, resting);
@@ -489,6 +508,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
                     result.put(id, new Entry(slider, value, target));
                 }
             } else {
+                Log.i(ControlCentreModule.TAG, "[dbg] unknown tile data class: " + data.getClass().getName());
                 return false;
             }
         }

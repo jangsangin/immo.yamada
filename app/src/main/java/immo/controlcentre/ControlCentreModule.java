@@ -52,11 +52,13 @@ public final class ControlCentreModule extends XposedModule {
                 return chain.proceed();
             }));
             hooks.add(hook(attach).intercept(chain -> {
+                Log.i(TAG, "[dbg] onViewAttached fired");
                 Object result = chain.proceed();
                 ensureSession(api, chain.getThisObject());
                 return result;
             }));
             hooks.add(hook(expand).intercept(chain -> {
+                Log.i(TAG, "[dbg] updatePanelExpanded fired");
                 Object result = chain.proceed();
                 ensureSession(api, chain.getThisObject());
                 return result;
@@ -98,7 +100,11 @@ public final class ControlCentreModule extends XposedModule {
     private void ensureSession(PanelSession.Api api, Object controller) {
         try {
             FrameLayout root = (FrameLayout) api.root.get(controller);
+            Log.i(TAG, "[dbg] ensureSession root=" + (root != null) + " attached="
+                    + (root != null && root.isAttachedToWindow())
+                    + " has=" + (root != null && sessions.containsKey(root)));
             if (root.isAttachedToWindow() && !sessions.containsKey(root)) {
+                Log.i(TAG, "[dbg] creating PanelSession");
                 sessions.put(root, new PanelSession(api, controller, root,
                         getRemotePreferences(PanelSettings.PREFERENCES)));
             }
