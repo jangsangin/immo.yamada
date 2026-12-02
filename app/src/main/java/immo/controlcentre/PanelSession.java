@@ -509,7 +509,6 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
                 }
             } else {
                 Log.i(ControlCentreModule.TAG, "[dbg] unknown tile data class: " + data.getClass().getName());
-                return false;
             }
         }
         return true;
