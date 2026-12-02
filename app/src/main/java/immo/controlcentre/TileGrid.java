@@ -37,7 +37,8 @@ final class TileGrid extends ViewGroup {
     private static final Typeface LABEL_FONT = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final int RESIZE_ACTION = View.generateViewId();
     private static final int REMOVE_ACTION = View.generateViewId();
-    private static final long DROP_DWELL_MS = 320;
+    private static final long DROP_DWELL_MS = 90;
+    private static final float HOVER_KEEP_RADIUS = .62f;
     private final Map<String, TileView> tiles = new LinkedHashMap<>();
     private final GridPreferences preferences;
     private final Consumer<String> remove;
@@ -70,7 +71,6 @@ final class TileGrid extends ViewGroup {
     private int pointer = -1;
     private float downX, downY;
     private float dragDx, dragDy, dragViewportY;
-    private float hoverDx, hoverDy;
     private boolean resizing, resizeMoved, removing, moving;
     private boolean settling;
     private TileLayout.Span snap;
@@ -378,7 +378,7 @@ final class TileGrid extends ViewGroup {
             } else if (removing && !dragged) {
                 remove.accept(view.source.id());
             } else if (moving) {
-                commitDrop(view, dx, dy);
+                commitDrop(view);
             }
             cancelGesture();
         }
@@ -496,33 +496,28 @@ final class TileGrid extends ViewGroup {
         moveFrame.offset(dragDx, dragDy);
         view.place(moveFrame, false);
         TileLayout.Cell target = findDrop(view, dragDx, dragDy);
-        if (previewLayout != null) {
-            if (nearDrop(hoverCell, dragDx, dragDy, .46f)) return;
-            setPreview(null);
-            hoverCell = null;
+        // 칸 경계에서 손가락이 조금 흔들려도 미리보기가 왔다 갔다 하지 않도록 유지한다.
+        if (hoverCell != null && !Objects.equals(target, hoverCell)
+                && nearDrop(hoverCell, dragDx, dragDy, HOVER_KEEP_RADIUS)) {
+            target = hoverCell;
         }
+        if (Objects.equals(target, hoverCell)) {
+            invalidate();
+            return;
+        }
+        removeCallbacks(previewOccupiedDrop);
+        hoverCell = target;
         dropCell = null;
         if (target == null || target.equals(view.cell)) {
-            clearDropHover();
+            setPreview(null);
         } else if (TileLayout.isFree(target, occupied, view.cell)) {
-            clearDropHover();
+            setPreview(null);
             dropCell = target;
-        } else if (!nearDrop(target, dragDx, dragDy, .26f)) {
-            clearDropHover();
-        } else if (!Objects.equals(target, hoverCell)
-                || Math.hypot(dragDx - hoverDx, dragDy - hoverDy) > dp(5)) {
-            removeCallbacks(previewOccupiedDrop);
-            hoverDx = dragDx;
-            hoverDy = dragDy;
-            hoverCell = target;
+        } else {
+            // 다른 타일 위에 올라가면 잠깐 뒤 그 타일들을 밀어내 자리를 비워준다.
             postDelayed(previewOccupiedDrop, DROP_DWELL_MS);
         }
         invalidate();
-    }
-
-    private void clearDropHover() {
-        removeCallbacks(previewOccupiedDrop);
-        hoverCell = null;
     }
 
     private boolean nearDrop(TileLayout.Cell target, float dx, float dy, float radius) {
@@ -532,7 +527,7 @@ final class TileGrid extends ViewGroup {
     }
 
     private void previewOccupiedDrop() {
-        if (!moving || gesture == null || hoverCell == null || !nearDrop(hoverCell, dragDx, dragDy, .26f)) return;
+        if (!moving || gesture == null || hoverCell == null) return;
         List<TileLayout.Cell> displaced = TileLayout.afterMove(occupied, gesture.cell, hoverCell);
         if (displaced == null) return;
         dropCell = hoverCell;
@@ -547,15 +542,16 @@ final class TileGrid extends ViewGroup {
         requestLayout();
     }
 
-    private void commitDrop(TileView view, float dx, float dy) {
-        TileLayout.Cell target = findDrop(view, dx, dy);
+    private void commitDrop(TileView view) {
+        TileLayout.Cell target = hoverCell;
         if (target == null || target.equals(view.cell)) return;
         if (TileLayout.isFree(target, occupied, view.cell)) {
             view.cell = target;
-        } else if (target.equals(dropCell) && previewLayout != null && nearDrop(target, dx, dy, .46f)) {
-            for (int i = 0; i < views.size(); i++) views.get(i).cell = previewLayout.get(i);
         } else {
-            return;
+            List<TileLayout.Cell> layout = previewLayout != null && target.equals(dropCell)
+                    ? previewLayout : TileLayout.afterMove(occupied, view.cell, target);
+            if (layout == null) return;
+            for (int i = 0; i < views.size(); i++) views.get(i).cell = layout.get(i);
         }
         view.manuallyPlaced = true;
         saveLayout();
