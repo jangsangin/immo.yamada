@@ -2,12 +2,17 @@
     <queries>
         <package android:name="com.android.systemui" />
         <package android:name="com.oplus.systemui.plugins" />
+        <package android:name="com.oplus.wallpapers" />
+        <package android:name="com.oplus.keyguard.style.widgets" />
         <package android:name="immo.controlcentre" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
         android:name="immo.yamada.LockeryApplication"
         android:icon="@mipmap/ic_customizer"
@@ -32,5 +37,10 @@
             </intent-filter>
         </activity-alias>
         <activity android:name="immo.customizer.CustomizerDetailActivity" android:exported="false" />
+        <activity android:name="immo.yamada.WidgetActivity" android:exported="false" />
+        <service
+            android:name="immo.yamada.CalendarSyncJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>
