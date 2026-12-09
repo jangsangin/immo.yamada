@@ -755,6 +755,23 @@ final class TileGrid extends ViewGroup {
         return new PanelAnimation.SwipeTargets(all, trailing);
     }
 
+    /** As above for a grid with no stock containers: the tiles centred in the lower half are the trailing group. */
+    PanelAnimation.SwipeTargets horizontalTargetsByHalves(int page) {
+        int top = Integer.MAX_VALUE, bottom = Integer.MIN_VALUE;
+        for (TileView view : views) {
+            if (layout.page(view.cell) != page || view.getVisibility() != VISIBLE || view.getHeight() <= 0) continue;
+            top = Math.min(top, view.getTop());
+            bottom = Math.max(bottom, view.getBottom());
+        }
+        if (top > bottom) return new PanelAnimation.SwipeTargets(List.of(), List.of());
+        float half = (top + bottom) / 2f;
+        Set<String> lower = new HashSet<>();
+        for (TileView view : views) {
+            if (layout.page(view.cell) == page && view.getTop() + view.getHeight() / 2f > half) lower.add(view.source.id());
+        }
+        return horizontalTargets(page, lower::contains);
+    }
+
     void resetHorizontalTargets() {
         for (TileView view : views) view.verticalContent.setTranslationX(0);
     }

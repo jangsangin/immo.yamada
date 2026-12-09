@@ -106,6 +106,18 @@ final class RailPanel extends FrameLayout {
     }
 
     /**
+     * This panel's tiles for the stock sideways slide (notifications and control centre), as the main panel gives
+     * its own: each tile then takes the stock progressive motion that follows the finger and the header, instead of
+     * the whole panel sliding as one block. Tiles in the lower half form the trailing group, as the stock lower
+     * tile container does on the main panel.
+     */
+    PanelAnimation.SwipeTargets horizontalTargets() {
+        return grid.horizontalTargetsByHalves(pager.currentPage());
+    }
+
+    void resetHorizontalTargets() { grid.resetHorizontalTargets(); }
+
+    /**
      * True when a sideways slide on this panel turns its pages. The stock shade pager above (notifications and
      * control centre side by side) asks this before taking a sideways slide for itself, as it does for the main
      * panel; without it the stock pager could take the slide and the panel would not turn its page.
