@@ -108,6 +108,13 @@ final class FolderSpring {
     }
 
     void animateTo(float target) {
+        // Closing runs on a timed curve that ends exactly at its target. Even without bounce, the spring's slow
+        // tail kept a closed folder creeping into place up and to the left after it looked shut (리노, 12-10).
+        // Opening keeps the COUI spring.
+        if (target < value) {
+            close(target);
+            return;
+        }
         if (api != null) {
             // A timed stock-detail motion (animateDetail) may still be running, as when a member is dragged out
             // right after the folder opened. Left running, it kept drawing its own frames against the spring's,
@@ -118,9 +125,6 @@ final class FolderSpring {
             if (timed != null) timed.cancel();
             try {
                 if (animation == null) startNative();
-                // Closing settles without the bounce: overshooting below 0 made a folder shrink a little too far
-                // and spring back into place at the very end (리노's video, 12-10). Opening keeps its bounce.
-                api.bounce().invoke(force, target < value ? 0f : bounce);
                 api.animate().invoke(animation, target);
                 return;
             } catch (ReflectiveOperationException | RuntimeException error) {
@@ -146,6 +150,28 @@ final class FolderSpring {
         });
         fallback.start();
     }
+
+    private void close(float target) {
+        // As SystemUI's detail page closes (DetailAnimationManager exit curve); shorter when it starts part way.
+        cancel();
+        float from = value;
+        fallback = ValueAnimator.ofFloat(from, target);
+        fallback.setDuration(Math.max(120, Math.round(CLOSE_MS * Math.min(1f, Math.abs(from - target)))));
+        fallback.setInterpolator(CLOSE_CURVE);
+        fallback.addUpdateListener(animator -> render((float) animator.getAnimatedValue()));
+        fallback.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animator) {
+                if (fallback != animator) return;
+                fallback = null;
+                render(target);
+                settled.run();
+            }
+        });
+        fallback.start();
+    }
+
+    private static final long CLOSE_MS = 340;
+    private static final TimeInterpolator CLOSE_CURVE = new android.view.animation.PathInterpolator(.3f, 0f, .1f, 1f);
 
     private void startNative() throws ReflectiveOperationException {
         Object force = api.force().newInstance();
