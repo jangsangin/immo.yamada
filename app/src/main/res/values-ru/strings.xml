@@ -1,7 +1,7 @@
 <resources>
     <string name="customizer_description">Настройка шторки и экрана блокировки ColorOS.</string>
     <string name="customizer_home">Главная</string>
-    <string name="customizer_modules">Модули</string>
+    <string name="customizer_modules">Твики</string>
     <string name="dashboard_device">Устройство</string>
     <string name="dashboard_developer">Разработчик</string>
     <string name="dashboard_donate">Поддержать проект</string>
@@ -14,12 +14,15 @@
     <string name="dashboard_version_group">Версия</string>
     <string name="dashboard_build">Сборка модуля</string>
     <string name="dashboard_language">Язык</string>
+    <string name="dashboard_project_helpers">Помощники проекта</string>
+    <string name="dashboard_color_scheme">Цветовая схема</string>
+    <string name="dashboard_color_system">Системная</string>
     <string name="dashboard_language_system">Как в системе</string>
     <string name="dashboard_language_selected">Выбрано</string>
     <string name="dashboard_status">Состояние</string>
     <string name="dashboard_model">Модель устройства</string>
     <string name="dashboard_firmware">Версия системы</string>
-    <string name="module_search">Поиск по модулям</string>
+    <string name="module_search">Поиск по твикам</string>
     <string name="module_search_empty">Ничего не найдено</string>
     <string name="dashboard_link_error">Не удалось открыть ссылку.</string>
     <string name="customizer_settings">Настройки</string>
@@ -41,9 +44,10 @@
     <string name="restart_system_ui_started">SystemUI перезапускается</string>
     <string name="restart_wallpapers_unavailable">Не удалось открыть «Обои и стиль»</string>
     <string name="restart_failed">Перезапуск не удался. Проверьте, что у Yamada есть root-доступ.</string>
+    <string name="dashboard_tab_about">О модуле</string>
     <string name="customizer_about">О модуле</string>
     <string name="customizer_version">Версия приложения</string>
-    <string name="control_centre">Шторка управления</string>
+    <string name="control_centre">Твики QS</string>
     <string name="control_centre_summary">Размер и расположение плиток.</string>
     <string name="widgets_summary">Фото, текст, календарь и ярлыки приложений.</string>
     <string name="enable_grid">Изменяемые плитки</string>
@@ -79,6 +83,10 @@
         <item quantity="many">Настроено %d виджетов</item>
         <item quantity="other">Настроено %d виджета</item>
     </plurals>
+    <string name="grid_shade_theme">Тема шторки</string>
+    <string name="grid_shade_theme_system">По умолчанию</string>
+    <string name="grid_shade_theme_dark">Тёмная</string>
+    <string name="grid_shade_theme_light">Светлая</string>
     <string name="grid_appearance">Внешний вид плиток</string>
     <string name="grid_appearance_help">Скругление углов и размер иконок 1×1</string>
     <string name="grid_corners">Скругление углов</string>
@@ -91,10 +99,6 @@
     <string name="collage_pick_color_source">Добавьте исходное фото заново, чтобы вернуть цвет старым изображениям.</string>
     <string name="grid_wide_folders">Широкие плитки в папках</string>
     <string name="grid_wide_folders_help">При раскрытии плитки 2×1 располагаются в два столбца</string>
-    <string name="grid_shade_theme">Тема шторки</string>
-    <string name="grid_shade_theme_system">По умолчанию</string>
-    <string name="grid_shade_theme_dark">Тёмная</string>
-    <string name="grid_shade_theme_light">Светлая</string>
     <string name="grid_folder_tile_size">Размер плиток в папке</string>
     <string name="grid_folder_tile_size_help">Обычный размер плиток в открытой папке. В режиме правки потяните или коснитесь угловой ручки плитки в папке, чтобы задать только ей 1×1, 2×1, 2×2 или 4×1. Применяется при следующем открытии папки</string>
     <string name="grid_folder_tile_size_1x1">Компактные (1×1)</string>
@@ -117,6 +121,7 @@
     <string name="grid_stock_page_dots">Стандартные точки страниц</string>
     <string name="grid_stock_page_dots_help">Точки страниц самого SystemUI под плитками, видны всегда. При включённой рейке показывают её панели</string>
     <string name="grid_page_rail_help">Вертикальная рейка у правого края: основная панель, медиаплеер и до 4 дополнительных панелей, которые добавляются нажатием на «+». Долгое нажатие на значок дополнительной панели удаляет её. Проведите по рейке, чтобы переключать панели</string>
+    <string name="grid_page_rail_icons">Значки боковой панели</string>
     <string name="grid_page_rail_icon_main">Значок основной панели</string>
     <string name="grid_page_rail_icon_panel">Значок доп. панели %1$d</string>
     <string name="grid_page_rail_icon_heart">Сердце</string>

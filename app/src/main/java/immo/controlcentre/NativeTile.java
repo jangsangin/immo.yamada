@@ -23,6 +23,7 @@ import java.lang.reflect.Proxy;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.WeakHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -37,7 +38,6 @@ final class NativeTile implements TileSource {
         final Constructor<?> iconView, compactView, wideView, largeView;
         private final RingerViews ringer;
         final Method spanSize, init, setStateImmediately, onStateChanged, onRecycle;
-        /** Rebuild a tile view's material after a theme change (Yamada 1.0.180); null when unavailable. */
         final Method tileViewSize, drawableUpdate;
         final Method tileIcon, iconImage, clickExpandable, expandableView;
         final SquareMaterial squareMaterial;
@@ -47,6 +47,7 @@ final class NativeTile implements TileSource {
         final Object spans;
         final Field label, importantLabel, secondary, stateDescription, vendorDescription, state, icon, iconSupplier;
         final Field tint, toggleable, dualTarget, handlesSecondaryClick, handlesLongClick, wideLabels, largeLabels;
+        final Field iconBackground;
 
         Api(ClassLoader loader) throws ReflectiveOperationException {
             String name = "com.android.systemui.plugins.qs.QSTile";
@@ -106,6 +107,13 @@ final class NativeTile implements TileSource {
             clickExpandable = base.getMethod("getClickExpandView");
             expandableView = expandable.getMethod("getView");
             iconImage = iconClass.getMethod("getIconView");
+            Field background;
+            try {
+                background = ControlCentreModule.field(iconClass, "iconBgView");
+            } catch (NoSuchFieldException unavailable) {
+                background = null;
+            }
+            iconBackground = background;
             compactView = loader.loadClass(base.getName() + "OneXOne").getConstructor(Context.class, iconType, labelType);
             Class<?> wide = loader.loadClass(base.getName() + "TwoXOne");
             wideView = wide.getConstructor(Context.class, iconType, labelType);
@@ -136,7 +144,7 @@ final class NativeTile implements TileSource {
             Method drawableUpdate = null;
             try {
                 size = base.getMethod("getTileViewSize");
-                drawableUpdate = base.getMethod("onDrawableUpdate", java.util.List.class, boolean.class);
+                drawableUpdate = base.getMethod("onDrawableUpdate", List.class, boolean.class);
             } catch (NoSuchMethodException unavailable) {
                 Log.d(ControlCentreModule.TAG, "Compact tile material refresh is unavailable", unavailable);
             }
@@ -267,7 +275,7 @@ final class NativeTile implements TileSource {
 
         private final Method transition, backgroundView, getPath, setPath, invalidatePath, radius, weight;
         private final Method mediaCornerParams;
-        private final Object mediaOutlineFlow;
+        private final Object mediaOutlineFlow, wideOutlineFlow;
         private final Method outlineValue;
         private final Constructor<?> rounded;
         private final Map<Drawable, Override> overrides = new WeakHashMap<>();
@@ -293,17 +301,20 @@ final class NativeTile implements TileSource {
                 // Some releases update the artwork light from the path provider itself.
             }
             mediaCornerParams = cornerParams;
-            Object mediaOutline = null;
+            Object mediaOutline = null, wideOutline = null;
             Method value = null;
             try {
                 Class<?> pool = loader.loadClass("com.oplus.systemui.qs.base.res.SepQSResPool");
                 Method getter = pool.getMethod("getMediaPanelOutline");
-                mediaOutline = getter.invoke(pool.getField("INSTANCE").get(null));
+                Object resources = pool.getField("INSTANCE").get(null);
                 value = getter.getReturnType().getMethod("getValue");
+                mediaOutline = getter.invoke(resources);
+                wideOutline = pool.getMethod("getHighLightTileOutline").invoke(resources);
             } catch (ReflectiveOperationException | LinkageError unavailable) {
                 // A fixed-radius provider is available even without the media resource pool.
             }
             mediaOutlineFlow = mediaOutline;
+            wideOutlineFlow = wideOutline;
             outlineValue = value;
         }
 
@@ -332,15 +343,14 @@ final class NativeTile implements TileSource {
             Object current = persistentPath(target);
             Override saved = overrides.get(target);
             Object stock = saved != null && saved.custom() == current ? saved.stock() : current;
-            if (requested < 0 && (square || smooth)) {
+            if (requested < 0 && square) {
                 float half = Math.min(target.getBounds().width(), target.getBounds().height()) / 2f;
                 float nativeRadius = stock == null ? 0 : (float) radius.invoke(stock, target);
                 if (half > 0 && (nativeRadius <= 0 || nativeRadius >= half - .5f)) {
-                    Object media = !square || outlineValue == null ? null : outlineValue.invoke(mediaOutlineFlow);
+                    Object media = mediaOutlineFlow == null ? null : outlineValue.invoke(mediaOutlineFlow);
                     float mediaRadius = media == null ? 0 : (float) radius.invoke(media, target);
                     requested = mediaRadius > 0 && mediaRadius < half - .5f
-                            ? mediaRadius : Math.min(fallback, half * (square ? .46f : .84f));
-
+                            ? mediaRadius : Math.min(fallback, half * .46f);
                 }
             }
             if (requested < 0) {
@@ -536,22 +546,32 @@ final class NativeTile implements TileSource {
         return threeStageRinger && api.ringer.tile().getDeclaringClass().isInstance(view);
     }
 
-    /** Takes SystemUI's rebuilt tile material (control centre theme change) into a grid tile view. */
-    void refreshMaterial(View renderer) {
-        if (renderer == null || api.drawableUpdate == null
-                || !api.drawableUpdate.getDeclaringClass().isInstance(renderer)) return;
-        try {
-            api.drawableUpdate.invoke(renderer, java.util.List.of(api.tileViewSize.invoke(renderer)), false);
-        } catch (ReflectiveOperationException | RuntimeException unavailable) {
-            Log.d(ControlCentreModule.TAG, "Unable to refresh compact tile material", unavailable);
-        }
-    }
-
     View resizeBadge(View renderer) {
         try {
             return (View) api.tileIcon.invoke(renderer);
         } catch (ReflectiveOperationException | IllegalArgumentException error) {
             return null;
+        }
+    }
+
+    View wideBadgeBackground(View badge) {
+        if (badge == null || api.iconBackground == null || !api.iconBackground.getDeclaringClass().isInstance(badge)) {
+            return badge;
+        }
+        try {
+            return api.iconBackground.get(badge) instanceof View background ? background : badge;
+        } catch (IllegalAccessException unavailable) {
+            return badge;
+        }
+    }
+
+    void refreshMaterial(View renderer) {
+        if (renderer == null || api.drawableUpdate == null
+                || !api.drawableUpdate.getDeclaringClass().isInstance(renderer)) return;
+        try {
+            api.drawableUpdate.invoke(renderer, List.of(api.tileViewSize.invoke(renderer)), false);
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            Log.d(ControlCentreModule.TAG, "Unable to refresh compact tile material", unavailable);
         }
     }
 
@@ -573,7 +593,8 @@ final class NativeTile implements TileSource {
         }
     }
 
-    void layoutCompactSurface(View renderer, int width, int height, float radius) {
+    void layoutCompactSurface(View renderer, int width, int height, float radius, View systemWideRenderer) {
+        if (api.outline == null) return;
         try {
             View background = (View) api.outline.backgroundView.invoke(renderer);
             if (background.getWidth() != width || background.getHeight() != height) {
@@ -591,6 +612,14 @@ final class NativeTile implements TileSource {
             background.layout(left, top, left + width, top + height);
             Drawable shape = (Drawable) api.outline.transition.invoke(renderer);
             shape.setBounds(0, 0, width, height);
+            if (systemWideRenderer != null) {
+                Object source = api.outline.transition.invoke(systemWideRenderer);
+                Object path = api.outline.getPath.invoke(source);
+                if (path != null) {
+                    applyStockOutline(shape, path);
+                    return;
+                }
+            }
             float maximum = Math.min(width, height) / 2f;
             float clamped = Math.min(radius, maximum);
             api.outline.apply(shape, clamped, clamped, false, clamped >= maximum, true);
@@ -624,6 +653,13 @@ final class NativeTile implements TileSource {
                 }
             }
             float half = Math.min(shape.getBounds().width(), shape.getBounds().height()) / 2f;
+            if (wide && requested < 0 && api.outline.wideOutlineFlow != null) {
+                Object stock = api.outline.outlineValue.invoke(api.outline.wideOutlineFlow);
+                if (stock != null) {
+                    applyStockOutline(shape, stock);
+                    return (float) api.outline.radius.invoke(stock, shape);
+                }
+            }
             if (wideFraction >= 0 && half > 0) {
                 // Stock tiles can inset their material inside the renderer, especially in folders.
                 // Resolve the slider against the drawable itself, not the enclosing tile.
@@ -659,6 +695,12 @@ final class NativeTile implements TileSource {
         } catch (ReflectiveOperationException | RuntimeException unavailable) {
             Log.d(ControlCentreModule.TAG, "Tile icon plate unavailable", unavailable);
         }
+    }
+
+    private void applyStockOutline(Drawable shape, Object outline) throws ReflectiveOperationException {
+        api.outline.overrides.remove(shape);
+        if (api.outline.getPath.invoke(shape) != outline) api.outline.set(shape, outline);
+        else api.outline.synchronize(shape, outline);
     }
 
     void applyFolderStroke(View renderer, boolean enabled) {
@@ -936,10 +978,11 @@ final class NativeTile implements TileSource {
         return context.getResources().getConfiguration().getLocales().get(0).getLanguage();
     }
 
-    /** "On" caption for an active toggle: a built-in table first, then the system's own string. */
-    private static String onText(Context context) {
+    /** "On" caption for an active tile. */
+    static String onText(Context context) {
         switch (language(context)) {
             case "ko": return "켬";
+            case "zh": return "已开启";
             case "ru": return "Вкл.";
             case "en": return "On";
             default: break;
@@ -966,13 +1009,18 @@ final class NativeTile implements TileSource {
     private static String unavailableText(Context context) {
         switch (language(context)) {
             case "ko": return "사용할 수 없음";
+            case "zh": return "不可用";
             case "ru": return "Недоступно";
             default: return "Unavailable";
         }
     }
 
-    static String localized(Context context, String english, String russian) {
-        return context.getResources().getConfiguration().getLocales().get(0).getLanguage().equals("ru")
-                ? russian : english;
+    static String localized(Context context, String english, String russian, String chinese, String korean) {
+        return switch (language(context)) {
+            case "ru" -> russian;
+            case "zh" -> chinese;
+            case "ko" -> korean;
+            default -> english;
+        };
     }
 }

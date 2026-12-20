@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import immo.customizer.DashboardPage
+import immo.customizer.SettingsPalette
 import immo.customizer.rememberSettingsColors
 import immo.customizer.SettingsColors
 import androidx.lifecycle.lifecycleScope
@@ -148,7 +149,7 @@ open class WidgetActivity : ComponentActivity() {
         if (!standaloneWidgetEditor) return
         setContent {
             val dark = isSystemInDarkTheme()
-            val colors = rememberSettingsColors(dark)
+            val colors = rememberSettingsColors(dark, remember { SettingsPalette.read(this) })
             COUITheme(colors = colors.scheme) {
                 WidgetEditorContent(colors, ::finish)
             }
@@ -369,6 +370,7 @@ private fun WidgetScreen(
         onBack = onBack,
         scroll = scroll,
         itemSpacing = 14.dp,
+        captureBackdrop = false,
     ) {
         item {
             Box(if (instances.isEmpty() && !saveError) Modifier.fillParentMaxHeight() else Modifier) {

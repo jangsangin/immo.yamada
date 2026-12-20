@@ -10,8 +10,8 @@ android {
         applicationId = "immo.yamada"
         minSdk = 33
         targetSdk = 37
-        versionCode = 169
-        versionName = "1.0.149-pr9"
+        versionCode = 200
+        versionName = "1.0.180"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -43,7 +43,6 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         final NativePluginTile.Api pluginTiles;
         final NativeWidgets.Api widgets;
         StockExpandedPlayer.Api expandedMedia;
-        /** Control centre theme (system, dark or light; from Yamada 1.0.180), or null when this firmware lacks it. */
         ShadeThemeHooks.LivePalette shadeTheme;
         final ResizeSpring.Api resize;
         final PanelAnimation animation;
@@ -241,6 +240,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
                     || PanelSettings.WHITE_WIDE_TILES.equals(key) || PanelSettings.LOCK_SCREEN_ACTIONS.equals(key)
                     || PanelSettings.PAGE_RAIL.equals(key) || PanelSettings.STOCK_PAGE_DOTS.equals(key)
                     || PanelSettings.PAGE_RAIL_ICONS.equals(key) || PanelSettings.SHADE_THEME.equals(key)) {
+                root.removeCallbacks(applySettings);
                 root.post(applySettings);
             }
         };
@@ -269,9 +269,10 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
             }
             folderSpan = PanelSettings.readFolderSpan(settings);
             whiteWideTiles = settings.getBoolean(PanelSettings.WHITE_WIDE_TILES, false);
-            lockScreenActions = settings.getBoolean(PanelSettings.LOCK_SCREEN_ACTIONS, false);
+            lockScreenActions = settings.getBoolean(PanelSettings.LOCK_SCREEN_ACTIONS, PanelSettings.DEFAULT_LOCK_SCREEN_ACTIONS);
             shadeThemeRetries = 0;
             refreshShadeTheme();
+            if (railMedia != null) railMedia.setShadeTheme(PanelSettings.ShadeTheme.read(settings));
             grid.setAppearance(appearance);
             grid.setFolderSpan(folderSpan);
             grid.setWhiteWideTiles(whiteWideTiles);
@@ -285,7 +286,6 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         root.invalidate();
     }
 
-    /** Applies the control centre theme to SystemUI's QS palette; retried while SystemUI's repositories attach. */
     void refreshShadeTheme() {
         if (closed || api.shadeTheme == null) return;
         root.removeCallbacks(retryShadeTheme);
@@ -299,14 +299,19 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
     @Override public boolean onPreDraw() {
         if (closed) return true;
         try {
+            if (!enabled) {
+                reportGridStatus("disabled in remote preferences");
+                deactivate();
+                return true;
+            }
             // Back gesture or swipe-up: close an expanded folder together with the panel.
             boolean closingNow = api.closing.getBoolean(controller);
             if (closingNow) {
                 grid.collapseFolderForPanelClose(!api.editing.getBoolean(controller));
             }
+            boolean locked = isLockScreenShowing();
             String blocked = null;
-            if (!enabled) blocked = "disabled in remote preferences";
-            else if (isLockScreenShowing() && api.unlockFromQuickSettings == null) {
+            if (locked && api.unlockFromQuickSettings == null) {
                 blocked = "stock panel on secure lock screen";
             }
             else if (api.disabled.getBoolean(controller)) blocked = "quick settings disabled by SystemUI";
@@ -385,7 +390,6 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
                 mountParams.width = width;
                 if (active) scroll.setLayoutParams(mountParams);
             }
-            boolean locked = isLockScreenShowing();
             scroll.setCatalogOpen(adding);
             grid.setLockScreenActions(lockScreenActions);
             grid.setLocked(locked);
@@ -1172,15 +1176,9 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
     }
 
     boolean wantsGridSwipe(MotionEvent event) {
-        return active && (railMounted && !railOutputHidden && rail.ownsGesture(event)
-                || grid.hasFolderTouch(event) || scroll.wantsPageSwipe(event) || railPanelWantsSwipe(event)
-                || railMediaSlides());
-    }
-
-    /** A drag on the media panel's seek or volume bar: neither the shade nor its pager may take it. */
-    private boolean railMediaSlides() {
-        return railMounted && railMedia != null && railMedia.dragsSlider() && scroll.showsPanelView()
-                && scroll.viewOfPanel(scroll.currentPanel()) == railMedia;
+        return active && (railMounted && (railOutputHidden ? railMedia != null && railMedia.outputShowing() : rail.ownsGesture(event))
+                || railMounted && railMedia != null && railMedia.ownsSliderGesture(event)
+                || grid.hasFolderTouch(event) || scroll.wantsPageSwipe(event) || railPanelWantsSwipe(event));
     }
 
     /** The extra rail panel on screen turns its own pages: the stock shade pager must leave that slide alone. */
@@ -1312,12 +1310,12 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
             }
         }
         float cascade = api.closing.getBoolean(controller) ? 1 : openingCascade;
-        grid.mirrorVerticalRows(nativeRows, cascade);
-        // The extra panels and the media panel moved only as a whole (the pager's pose) and stood still while the
-        // main panel's rows followed the stock pull and rebound: give them the same row motion.
-        for (RailPanel panel : railPanels) panel.mirrorVerticalRows(nativeRows, cascade);
-        if (railMedia != null) mirrorMediaPanel(nativeRows);
-        scroll.onVerticalPoseChanged();
+        if (scroll.drawsPanel(grid)) grid.mirrorVerticalRows(nativeRows, cascade);
+        for (RailPanel panel : railPanels) {
+            if (scroll.drawsPanel(panel)) panel.mirrorVerticalRows(nativeRows, cascade);
+        }
+        if (railMedia != null && scroll.drawsPanel(railMedia)) mirrorMediaPanel(nativeRows);
+        scroll.onVerticalPoseChanged(true);
         if (!animationBound && !nativeRows.isEmpty()) {
             animationBound = true;
             Log.i(ControlCentreModule.TAG, "Native vertical row poses bound to grid");
@@ -1376,7 +1374,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
             railMedia.setScaleY(1);
             railMedia.setAlpha(1);
         }
-        scroll.onVerticalPoseChanged();
+        scroll.onVerticalPoseChanged(false);
     }
 
     private void activate() {
@@ -1487,7 +1485,6 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         rail.setAlpha(catalogOverPanel || railOutputHidden ? 0f : railVerticalAlpha);
         scroll.setAlpha(scroll.showsPanelView() ? railVerticalAlpha : 1f);
         scroll.setRailShown(true);
-        rail.invalidate();
         stockEditingNow = editing;
         updateStockAddButton();
     }
@@ -1498,21 +1495,11 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
     private float railVerticalAlpha = 1f;
     private boolean railOutputHidden;
 
-    /**
-     * While the stock media output page shows over the media panel the rail steps aside (리노: it need not
-     * show then), so the page can take the stock size; it comes back when the page closes.
-     */
     private void hideRailForOutput(boolean hidden) {
         if (railOutputHidden == hidden) return;
         railOutputHidden = hidden;
-        rail.animate().cancel();
-        if (hidden) {
-            rail.animate().alpha(0f).setDuration(200)
-                    .withEndAction(() -> { if (railOutputHidden) rail.setVisibility(View.INVISIBLE); }).start();
-        } else {
-            rail.setVisibility(View.VISIBLE);
-            rail.animate().alpha(railVerticalAlpha).setDuration(250).start();
-        }
+        rail.setAlpha(hidden ? 0f : railVerticalAlpha);
+        rail.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
         ControlCentreModule.moduleLog(Log.INFO, ControlCentreModule.TAG,
                 "Rail media: rail " + (hidden ? "hidden" : "shown") + " for the output page", null);
     }
@@ -1603,10 +1590,9 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
             return index;
         }
 
-        @Override public boolean removePanel(int index) {
-            if (!active || closed || railPanels.isEmpty()) return false;
-            View view = scroll.viewOfPanel(index);
-            int position = railPanels.indexOf(view);
+        @Override public boolean removePanel(View panel) {
+            if (!active || closed || scroll.viewOfPanel(scroll.currentPanel()) != panel) return false;
+            int position = railPanels.indexOf(panel);
             if (position < 0) return false;
             RailPanel removed = railPanels.remove(position);
             scroll.removePanelView(removed);
@@ -1859,6 +1845,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
             }
             railMedia = new RailMediaPanel(root.getContext(), player, () -> scroll.rowsHeight(player.rows));
         }
+        railMedia.setShadeTheme(PanelSettings.ShadeTheme.read(settings));
         scroll.setMediaPage(railMedia);
         Log.i(ControlCentreModule.TAG, "Page rail media panel created");
     }

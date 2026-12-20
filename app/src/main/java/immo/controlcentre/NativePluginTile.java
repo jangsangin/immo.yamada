@@ -1249,7 +1249,8 @@ final class NativePluginTile implements TileSource {
                 if (old instanceof Host previous && previous != this) {
                     previous.invalidate();
                     liveSince = android.os.SystemClock.uptimeMillis();
-                    if (SNAPSHOTS.get(plugin) instanceof java.util.Map<?, ?> pictures && pictures.get(requestedSize) != null) {
+                    java.util.Map<?, ?> pictures = SNAPSHOTS.get(plugin);
+                    if (pictures != null && pictures.get(requestedSize) != null) {
                         RailPanel.trace("My Devices: live panel moved here (" + requestedSize.columns() + "x"
                                 + requestedSize.rows() + "); showing its picture until the panel is rebuilt");
                     }

@@ -133,7 +133,7 @@ internal fun YamadaDashboard(
             key = { tabs[it].name },
         ) { index ->
             val tab = tabs[index]
-            tabState.SaveableStateProvider(tab.name) { screen(tab, if (searching) 0.dp else dockSpace, toolbarTouch) }
+            tabState.SaveableStateProvider(tab.name) { screen(tab, dockSpace, toolbarTouch) }
         }
         if (!searching) Box(
             Modifier.align(Alignment.BottomCenter)
@@ -152,7 +152,7 @@ internal fun YamadaDashboard(
                         FloatingNavigationBarItem(
                             selected = pager.targetPage == tab.ordinal,
                             icon = ImageVector.vectorResource(tab.icon),
-                            label = stringResource(tab.label),
+                            label = stringResource(if (tab == DashboardTab.ABOUT) R.string.dashboard_tab_about else tab.label),
                             onClick = { selectTab(tab.ordinal) },
                             colors = FloatingNavigationBarDefaults.itemColors(
                                 selectedColor = colors.accent,
@@ -166,10 +166,10 @@ internal fun YamadaDashboard(
 }
 
 @Composable
-internal fun YamadaHero(version: String) {
+internal fun YamadaHero(version: String, palette: SettingsPalette) {
     val picture = rememberLayerBackdrop()
     val material = rememberSettingsBackdrop(picture)
-    val materialColors = rememberSettingsColors(dark = true).scheme
+    val materialColors = rememberSettingsColors(dark = true, palette = palette).scheme
     val interaction = remember { MutableInteractionSource() }
     val title = stringResource(R.string.customizer_name)
     Box(Modifier.fillMaxWidth().heightIn(min = 164.dp).clip(SquircleShape(28.dp))) {

@@ -6,6 +6,9 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -33,8 +36,8 @@ final class PageRail extends View {
         boolean canAddPanel();
         /** Adds an empty independent panel after the last one; returns its panel index, or -1. */
         int addPanel();
-        /** Removes the extra panel at {@code panel} if it is the last one; returns true when removed. */
-        boolean removePanel(int panel);
+        /** Removes the extra panel selected when the hold began. */
+        boolean removePanel(View panel);
         /** The finger went down on the rail (true) or lifted (false). */
         default void onScrub(boolean active) { }
     }
@@ -53,13 +56,23 @@ final class PageRail extends View {
     private final RectF arc = new RectF();
     private final float density;
     private final int slop;
+    private static final float MARK_HIT_PADDING_DP = 24;
+    private static final int ACTION_HOLD_MS = 350;
+    private final Handler touchHandler = new Handler(Looper.getMainLooper());
     private final Runnable longPress = this::onLongPress;
+    private long holdDeadline, actionArmedAt;
     private List<String> icons = PanelSettings.parseRailIcons("");
     private List<Item> items = List.of();
     private boolean tracking, movedAway;
     private long trackedDownTime = -1;
     private float downY, fingerY = -1;
     private int trackedItem = -1, scrubbedPanel = -1;
+    private List<Item> oldMarks = List.of();
+    private int changedMark;
+    private boolean markAdded;
+    private String outgoingIcon;
+    private float markChange = 1f;
+    private android.animation.ValueAnimator markAnimator;
 
     PageRail(Context context, TileGrid.Pager pager, Host host) {
         super(context);
@@ -195,7 +208,7 @@ final class PageRail extends View {
                 float first = firstMark(current.size());
                 // Only a touch near the marks belongs to the rail; the rest of the strip stays stock, and the
                 // part of the strip over the grid's right edge stays with the tiles.
-                if (event.getX() < (restMarkDp() - TOUCH_SHIFT_DP * scrub - 13) * density) return false;
+                if (event.getX() < (restMarkDp() - MARK_HIT_PADDING_DP) * density) return false;
                 if (event.getY() < first - step() * .7f
                         || event.getY() > first + step() * (current.size() - .3f)) return false;
                 tracking = true;
@@ -203,20 +216,22 @@ final class PageRail extends View {
                 trackedDownTime = event.getDownTime();
                 downY = event.getY();
                 trackedItem = -1;
+                touchHandler.removeCallbacks(longPress);
+                holdDeadline = event.getDownTime() + actionHoldTimeout();
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 scrubbedPanel = pager.currentPanel();
                 animateScrub(1);
                 follow(event.getY(), current);
-                postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                if (isActionMark()) touchHandler.postAtTime(longPress, holdDeadline);
                 return true;
             }
             case MotionEvent.ACTION_MOVE -> {
                 if (!tracking) return false;
-                if (Math.abs(event.getY() - downY) > slop && !movedAway) {
-                    // Scrolling never arms or acts on a mark: only a still long press does.
+                if (!movedAway && Math.abs(event.getY() - downY) > dragThreshold()) {
+                    // Scrolling cancels the hold once the finger leaves its tolerance.
                     movedAway = true;
-                    removeCallbacks(longPress);
-                    pendingDelete = -1;
+                    touchHandler.removeCallbacks(longPress);
+                    pendingDelete = null;
                     pendingAdd = false;
                     pager.beginStack();
                     host.onScrub(true);
@@ -227,36 +242,44 @@ final class PageRail extends View {
             }
             case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 boolean wasTracking = tracking;
-                removeCallbacks(longPress);
+                touchHandler.removeCallbacks(longPress);
                 if (wasTracking) {
                     if (movedAway) {
                         pager.endStack(scrubbedPanel);
                         host.onScrub(false);
-                    } else if (event.getActionMasked() == MotionEvent.ACTION_UP
-                            && pendingDelete < 0 && !pendingAdd && trackedItem >= 0) {
-                        Item item = items.get(trackedItem);
-                        if (item.kind() == Kind.ADD) addPanel();
-                        else if (item.panel() >= 0) pager.tapPanel(item.panel());
+                    } else if (event.getActionMasked() == MotionEvent.ACTION_UP && trackedItem >= 0
+                            && Math.abs(event.getY() - downY) <= dragThreshold()) {
+                        if (event.getEventTime() >= holdDeadline && pendingDelete == null && !pendingAdd) {
+                            onLongPress();
+                        }
+                        if (pendingDelete != null) {
+                            String icon = iconOf(items.get(trackedItem));
+                            boolean removed = host.removePanel(pendingDelete);
+                            if (removed) animateMarks(false, icon);
+                            performHapticFeedback(removed ? HapticFeedbackConstants.CONFIRM
+                                    : HapticFeedbackConstants.REJECT);
+                        } else if (pendingAdd) {
+                            boolean added = host.addPanel() >= 0;
+                            if (added) animateMarks(true, host.canAddPanel() ? null : "add");
+                            performHapticFeedback(added ? HapticFeedbackConstants.CONFIRM
+                                    : HapticFeedbackConstants.REJECT);
+                        } else {
+                            Item item = items.get(trackedItem);
+                            if (item.panel() >= 0) pager.tapPanel(item.panel());
+                        }
                     }
                     animateScrub(0);
                 }
-                if (pendingDelete >= 0) {
-                    int panel = pendingDelete;
-                    pendingDelete = -1;
-                    if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                        boolean removed = host.removePanel(panel);
-                        StockHaptics.perform(this, removed ? HapticFeedbackConstants.CONFIRM
-                                : HapticFeedbackConstants.REJECT);
-                    }
-                } else if (pendingAdd) {
-                    pendingAdd = false;
-                    if (event.getActionMasked() == MotionEvent.ACTION_UP) addPanel();
-                }
+                pendingDelete = null;
+                pendingAdd = false;
                 tracking = false;
                 fingerY = -1;
                 trackedItem = -1;
                 // Keep ownership until the stock interceptors have seen the end of this gesture.
-                post(() -> trackedDownTime = -1);
+                long finishedDownTime = trackedDownTime;
+                post(() -> {
+                    if (trackedDownTime == finishedDownTime) trackedDownTime = -1;
+                });
                 invalidate();
                 return wasTracking;
             }
@@ -274,8 +297,6 @@ final class PageRail extends View {
         int index = itemAt(y, first, step(), count);
         if (index != trackedItem) {
             trackedItem = index;
-            pendingDelete = -1;
-            pendingAdd = false;
             Item item = current.get(index);
             // Passing over "+" while scrubbing does not add a page.
             if (movedAway && item.panel() >= 0) {
@@ -287,13 +308,55 @@ final class PageRail extends View {
         invalidate();
     }
 
-    private void addPanel() {
-        StockHaptics.perform(this, host.addPanel() >= 0
-                ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.REJECT);
+    private boolean isActionMark() {
+        if (trackedItem < 0 || trackedItem >= items.size()) return false;
+        Item item = items.get(trackedItem);
+        return item.kind() == Kind.ADD || (item.kind() == Kind.PANEL && item.panel() == pager.currentPanel());
+    }
+
+    private float dragThreshold() {
+        if (!isActionMark()) return slop;
+        boolean armed = pendingAdd || pendingDelete != null;
+        return Math.max(slop, step() * (armed ? .95f : .66f));
+    }
+
+    private static int actionHoldTimeout() {
+        int systemTimeout = ViewConfiguration.getLongPressTimeout();
+        return systemTimeout <= 500 ? Math.min(ACTION_HOLD_MS, systemTimeout) : systemTimeout;
+    }
+
+    private void animateMarks(boolean added, String removedIcon) {
+        if (markAnimator != null) markAnimator.cancel();
+        oldMarks = items;
+        changedMark = trackedItem;
+        markAdded = added;
+        outgoingIcon = removedIcon;
+        markChange = 0f;
+        markAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        markAnimator.setDuration(240);
+        markAnimator.setInterpolator(new android.view.animation.PathInterpolator(.2f, 0f, 0f, 1f));
+        markAnimator.addUpdateListener(frame -> {
+            markChange = (float) frame.getAnimatedValue();
+            if (markChange >= 1f) {
+                oldMarks = List.of();
+                outgoingIcon = null;
+            }
+            invalidate();
+        });
+        markAnimator.start();
+    }
+
+    private int previousMark(Item item, int index) {
+        if (item.kind() == Kind.ADD) {
+            int last = oldMarks.size() - 1;
+            return oldMarks.get(last).kind() == Kind.ADD ? last : -1;
+        }
+        if (markAdded) return index == changedMark ? -1 : index;
+        return index < changedMark ? index : index + 1;
     }
 
     /** Extra panel marked for removal by a long press: lifting the finger on it removes it. */
-    private int pendingDelete = -1;
+    private View pendingDelete;
 
     /** "+" held long enough: lifting the finger on it adds a panel. */
     private boolean pendingAdd;
@@ -302,20 +365,24 @@ final class PageRail extends View {
     private float addFocus;
 
     private void onLongPress() {
-        if (!tracking || movedAway || trackedItem < 0 || trackedItem >= items.size()) return;
+        if (!tracking || movedAway || !isActionMark()) return;
         Item item = items.get(trackedItem);
-        if (item.kind() == Kind.PANEL) pendingDelete = item.panel();
-        else if (item.kind() == Kind.ADD && host.canAddPanel()) pendingAdd = true;
-        else return;
-        StockHaptics.perform(this, HapticFeedbackConstants.LONG_PRESS);
-        invalidate();
+        if (item.kind() == Kind.PANEL) pendingDelete = pager.viewOfPanel(item.panel());
+        else if (item.kind() == Kind.ADD) pendingAdd = host.canAddPanel();
+        if (pendingDelete == null && !pendingAdd) return;
+        actionArmedAt = SystemClock.uptimeMillis();
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        postInvalidateOnAnimation();
     }
 
-
-    /** How strongly the wave lifts a mark {@code distance} pixels from its centre: 1 at the centre. */
-    private float wave(float distance) {
-        float spread = step() * 1.05f;
-        return (float) Math.exp(-(distance * distance) / (2 * spread * spread));
+    @Override protected void onDetachedFromWindow() {
+        touchHandler.removeCallbacks(longPress);
+        pendingAdd = false;
+        pendingDelete = null;
+        tracking = false;
+        trackedItem = -1;
+        trackedDownTime = -1;
+        super.onDetachedFromWindow();
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -326,7 +393,7 @@ final class PageRail extends View {
         float markX = restMarkDp() * density;
         float first = firstMark(count);
         if (emphasis.length != count) emphasis = new float[count];
-        long now = android.os.SystemClock.uptimeMillis();
+        long now = SystemClock.uptimeMillis();
         long delta = lastFrame == 0 ? 0 : Math.min(48, now - lastFrame);
         float follow = lastFrame == 0 ? 1 : 1 - (float) Math.exp(-delta / 70f);
         float waveFollow = lastFrame == 0 ? 1 : 1 - (float) Math.exp(-delta / 45f);
@@ -345,6 +412,8 @@ final class PageRail extends View {
         float strength = Math.min(1, Math.max(0, scrub));
         // With the finger on "+", only "+" grows: the shown panel's mark gives its emphasis up meanwhile.
         boolean onAdd = tracking && trackedItem >= 0 && trackedItem < count && current.get(trackedItem).kind() == Kind.ADD;
+        boolean actionArmed = pendingAdd || pendingDelete != null;
+        float actionReveal = actionArmed ? Math.min(1f, .35f + (now - actionArmedAt) / 160f) : 0f;
         addFocus += ((onAdd ? 1 : 0) - addFocus) * follow;
         if (Math.abs((onAdd ? 1 : 0) - addFocus) > .01f) settling = true;
 
@@ -356,46 +425,63 @@ final class PageRail extends View {
             if (Math.abs(target - emphasis[i]) > .01f) settling = true;
             float selected = item.kind() == Kind.ADD ? addFocus : emphasis[i] * (1 - addFocus);
             float cy = first + step() * i;
-            float lift = wave(cy - waveY) * strength;
-            int alpha = Math.round(115 + (255 - 115) * selected);
+            float appear = 1f;
+            if (!oldMarks.isEmpty()) {
+                int previous = previousMark(item, i);
+                float origin = firstMark(oldMarks.size()) + step() * (previous < 0 ? changedMark : previous);
+                cy = origin + (cy - origin) * markChange;
+                if (previous < 0) appear = markChange;
+            }
+            int alpha = Math.round((115 + (255 - 115) * selected) * appear);
             marks.setColor((alpha << 24) | 0xffffff);
             strokes.setColor(marks.getColor());
             // The marks stay in place; only the active panel's mark moves left and grows while scrolling.
             float active = selected * strength;
             float x = markX - TOUCH_SHIFT_DP * density * strength - WAVE_DP * density * active;
-            float size = (6.5f + 1.5f * selected + TOUCH_GROWTH_DP * strength + ACTIVE_GROWTH_DP * active) * density;
+            float size = (6.5f + 1.5f * selected + TOUCH_GROWTH_DP * strength + ACTIVE_GROWTH_DP * active)
+                    * density * (.70f + .30f * appear);
             String icon = iconOf(item);
-            boolean armed = item.panel() >= 0 && item.panel() == pendingDelete
-                    || item.kind() == Kind.ADD && pendingAdd;
+            boolean delete = i == trackedItem && pendingDelete != null;
+            boolean armed = delete || item.kind() == Kind.ADD && pendingAdd;
             if (armed) {
-                // Same size as the fully active, touch-enlarged mark (ONextBox rail touch growth).
-                size = (6.5f + 1.5f + (TOUCH_GROWTH_DP + ACTIVE_GROWTH_DP) * strength) * density;
-                // Keep the confirmation visible to the left of the finger and inside the rail view.
-                x = Math.max(size * 1.05f + density, markX - (TOUCH_SHIFT_DP + WAVE_DP) * density * strength);
+                marks.setAlpha(Math.round(alpha * (1f - actionReveal)));
+                strokes.setAlpha(marks.getAlpha());
             }
-            if (item.panel() >= 0 && item.panel() == pendingDelete) {
-                // Marked for removal: a red disc with a cross; lifting the finger here removes the panel.
-                marks.setColor(0xffff453a);
-                canvas.drawCircle(x, cy, size * 1.05f, marks);
-                strokes.setColor(Color.WHITE);
-                strokes.setStrokeWidth(size * .22f);
-                float arm = size * .42f;
-                canvas.drawLine(x - arm, cy - arm, x + arm, cy + arm, strokes);
-                canvas.drawLine(x - arm, cy + arm, x + arm, cy - arm, strokes);
-            } else if (item.kind() == Kind.ADD && pendingAdd) {
-                // Armed: a filled disc with "+"; lifting the finger here adds a panel.
-                marks.setColor(0xff0a84ff);
-                canvas.drawCircle(x, cy, size * 1.05f, marks);
-                strokes.setColor(Color.WHITE);
-                strokes.setStrokeWidth(size * .22f);
-                float arm = size * .45f;
-                canvas.drawLine(x - arm, cy, x + arm, cy, strokes);
-                canvas.drawLine(x, cy - arm, x, cy + arm, strokes);
-            } else if (icon.equals("dot")) canvas.drawCircle(x, cy, size * .5f, marks);
+            if (icon.equals("dot")) canvas.drawCircle(x, cy, size * .5f, marks);
             else drawIcon(canvas, icon, x, cy, size);
+            if (armed) drawActionMark(canvas, delete, markX, x, cy, actionReveal);
         }
-        if (settling || tracking || scrubAnimator != null && scrubAnimator.isRunning()) postInvalidateOnAnimation();
-        else lastFrame = 0;
+        if (outgoingIcon != null && !oldMarks.isEmpty()) {
+            float fade = 1f - markChange;
+            float size = (6.5f + 6f * fade) * density;
+            float cy = firstMark(oldMarks.size()) + step() * changedMark;
+            float x = markX - (TOUCH_SHIFT_DP + WAVE_DP) * density * fade;
+            marks.setColor((Math.round(255 * fade) << 24) | 0xffffff);
+            strokes.setColor(marks.getColor());
+            if (outgoingIcon.equals("dot")) canvas.drawCircle(x, cy, size * .5f, marks);
+            else drawIcon(canvas, outgoingIcon, x, cy, size);
+        }
+        if (settling || actionArmed && actionReveal < 1f) postInvalidateOnAnimation();
+        else if (!tracking) lastFrame = 0;
+    }
+
+    private void drawActionMark(Canvas canvas, boolean delete, float markX, float x, float y, float actionReveal) {
+        float size = (10f + 6f * actionReveal) * density;
+        float targetX = Math.max(size + density, markX - 66f * density);
+        float cx = x + (targetX - x) * actionReveal;
+        int alpha = Math.round(255 * actionReveal);
+        marks.setColor((alpha << 24) | (delete ? 0x00ff453a : 0x000a84ff));
+        canvas.drawCircle(cx, y, size, marks);
+        strokes.setColor((alpha << 24) | 0xffffff);
+        strokes.setStrokeWidth(size * .22f);
+        float arm = size * .45f;
+        if (delete) {
+            canvas.drawLine(cx - arm, y - arm, cx + arm, y + arm, strokes);
+            canvas.drawLine(cx - arm, y + arm, cx + arm, y - arm, strokes);
+        } else {
+            canvas.drawLine(cx - arm, y, cx + arm, y, strokes);
+            canvas.drawLine(cx, y - arm, cx, y + arm, strokes);
+        }
     }
 
     private final android.graphics.Matrix noteMatrix = new android.graphics.Matrix();

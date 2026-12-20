@@ -14,11 +14,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -40,9 +42,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -52,7 +57,12 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.lifecycleScope
 import immo.controlcentre.PanelSettings
 import immo.yamada.LockeryApplication
@@ -66,7 +76,10 @@ import io.github.suqi8.coui.kmp.basic.DropdownImpl
 import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.ListPopupColumn
 import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
+import io.github.suqi8.coui.kmp.basic.preciseClickAnchor
+import io.github.suqi8.coui.kmp.basic.rememberPreciseClickState
 import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
+import io.github.suqi8.coui.kmp.window.WindowListPopup
 import io.github.suqi8.coui.kmp.basic.TopAppBarSearchBar
 import io.github.suqi8.coui.kmp.basic.rememberTopAppBarSearchState
 import io.github.suqi8.coui.kmp.basic.topAppBarSearchContent
@@ -91,7 +104,7 @@ private val settingsWrites = Dispatchers.IO.limitedParallelism(1)
 
 open class CustomizerActivity : WidgetActivity() {
     override val standaloneWidgetEditor = false
-    private enum class Page { HOME, GRID, GRID_APPEARANCE, WIDGETS, SETTINGS, DIAGNOSTICS, LANGUAGE, CONTRIBUTORS }
+    private enum class Page { HOME, GRID, GRID_APPEARANCE, WIDGETS, SETTINGS, DIAGNOSTICS, CONTRIBUTORS }
     private enum class Export(val title: Int, val incomplete: Int, val failed: Int) {
         REPORT(R.string.report_export, R.string.report_logs_unavailable, R.string.report_failed),
         APKS(R.string.apks_export, R.string.apks_incomplete, R.string.apks_failed),
@@ -116,6 +129,13 @@ open class CustomizerActivity : WidgetActivity() {
         } else Page.HOME
     }
 
+    private var palette by mutableStateOf(SettingsPalette.SYSTEM)
+
+    private fun updateColorScheme(value: SettingsPalette) {
+        palette = value
+        SettingsPalette.preferences(this).edit().putString("color_scheme", value.key).apply()
+    }
+
     private var moduleEnabled by mutableStateOf(true)
     private var gridEnabled by mutableStateOf(false)
     private var widgetCount by mutableIntStateOf(0)
@@ -131,9 +151,10 @@ open class CustomizerActivity : WidgetActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        palette = SettingsPalette.read(this)
         setContent {
             val dark = isSystemInDarkTheme()
-            val colors = rememberSettingsColors(dark)
+            val colors = rememberSettingsColors(dark, palette)
             COUITheme(colors = colors.scheme) {
                 CustomizerScreen(colors)
             }
@@ -148,6 +169,7 @@ open class CustomizerActivity : WidgetActivity() {
 
     override fun onResume() {
         super.onResume()
+        palette = SettingsPalette.read(this)
         refreshModules()
     }
 
@@ -293,9 +315,12 @@ open class CustomizerActivity : WidgetActivity() {
 
         var motionJob by remember { mutableStateOf<Job?>(null) }
         var backInProgress by remember { mutableStateOf(false) }
+        var closing by remember { mutableStateOf(false) }
+        val closingLayer = rememberGraphicsLayer()
 
         fun settle(motion: ModulePageMotion, open: Boolean, destination: Page) {
             motionJob?.cancel()
+            closing = !open
             motionJob = scope.launch {
                 motion.settle(open)
                 if (transition === motion) {
@@ -304,6 +329,7 @@ open class CustomizerActivity : WidgetActivity() {
                         stateHolder.removeState(destination.name)
                     }
                     transition = null
+                    closing = false
                 }
             }
         }
@@ -315,12 +341,13 @@ open class CustomizerActivity : WidgetActivity() {
         }
 
         fun back() {
-            if (backInProgress) return
+            if (backInProgress || closing) return
             val motion = backMotion()
             if (motion == null) finish() else settle(motion, open = false, pages.last())
         }
 
-        PredictiveBackHandler(enabled = pages.size > 1) { events ->
+        BackHandler(enabled = closing) { }
+        PredictiveBackHandler(enabled = pages.size > 1 && !closing) { events ->
             val motion = backMotion() ?: return@PredictiveBackHandler
             val destination = pages.last()
             backInProgress = true
@@ -336,20 +363,30 @@ open class CustomizerActivity : WidgetActivity() {
             }
         }
         Box(Modifier.fillMaxSize().background(colors.canvas).clipToBounds()
-            .onGloballyPositioned { host = it }) {
+            .onGloballyPositioned { host = it }
+            .drawWithContent {
+                drawContent()
+                if (closing && current != Page.WIDGETS && transition != null && closingLayer.size.width > 0) drawLayer(closingLayer)
+            }) {
             pages.forEachIndexed { index, visible ->
                 key(visible) {
                     val motion = transition
                     val moving = motion?.takeIf { visible == current }
                     val underMovingPage = motion != null && index == pages.lastIndex - 1
                     val exposed = visible == current || underMovingPage
-                    val interactive = visible == current && motion == null
+                    val closingPage = closing && moving != null
+                    val interactive = (visible == current && motion == null) || (closing && underMovingPage)
                     val layer = when {
+                        closingPage && visible != Page.WIDGETS -> Modifier.drawWithContent {
+                            closingLayer.record { this@drawWithContent.drawContent() }
+                        }.modulePageMotion(moving, colors.card, colors.canvas)
                         moving != null -> Modifier.modulePageMotion(moving, colors.card, colors.canvas)
                         exposed -> Modifier
                         else -> Modifier.drawWithContent { }
                     }
-                    Box(Modifier.fillMaxSize().then(layer).graphicsLayer().then(
+                    Box(Modifier.fillMaxSize()
+                        .zIndex(if (closing && underMovingPage && current != Page.WIDGETS) 1f else 0f)
+                        .then(layer).graphicsLayer().then(
                         if (interactive) Modifier.pointerInput(Unit) {
                             awaitPointerEventScope { while (true) awaitPointerEvent() }
                         } else Modifier.semantics { hideFromAccessibility() },
@@ -381,7 +418,7 @@ open class CustomizerActivity : WidgetActivity() {
                     }
                 }
             }
-            if (transition != null) {
+            if (transition != null && !closing) {
                 Box(Modifier.fillMaxSize().pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
@@ -412,11 +449,12 @@ open class CustomizerActivity : WidgetActivity() {
             }
             BackHandler(enabled = active && searching) { updateSearch(false) }
             YamadaDashboard(colors, active, searching, dockAlpha) { tab, dockSpace, toolbarTouch ->
-                val search = rememberTopAppBarSearchState(active = tab == DashboardTab.MODULES && searching)
+                val search = if (tab == DashboardTab.MODULES) rememberTopAppBarSearchState(active = searching) else null
                 DashboardPage(
                     title = stringResource(tab.label),
                     dockSpace = dockSpace,
-                    searchState = search.takeIf { tab == DashboardTab.MODULES },
+                    searchState = search,
+                    resizeForIme = search != null,
                     header = {
                         if (tab == DashboardTab.MODULES) TopAppBarSearchBar(
                             query = query,
@@ -434,7 +472,7 @@ open class CustomizerActivity : WidgetActivity() {
                         }
                     },
                     contentModifier = when {
-                        tab != DashboardTab.MODULES -> Modifier
+                        search == null -> Modifier
                         search.isResultsVisible -> Modifier.topAppBarSearchResults(search)
                         else -> Modifier.topAppBarSearchContent(search)
                     },
@@ -464,10 +502,9 @@ open class CustomizerActivity : WidgetActivity() {
             Page.GRID_APPEARANCE -> R.string.grid_appearance
             Page.SETTINGS -> R.string.customizer_settings
             Page.DIAGNOSTICS -> R.string.customizer_diagnostics
-            Page.LANGUAGE -> R.string.dashboard_language
             Page.CONTRIBUTORS -> R.string.dashboard_contributors
         })
-        SettingsPage(title, back, onBack = onBack) {
+        SettingsPage(colors, title, back, onBack = onBack) {
             when (page) {
                 Page.HOME, Page.WIDGETS -> Unit
                 Page.GRID -> {
@@ -476,6 +513,7 @@ open class CustomizerActivity : WidgetActivity() {
                     var whiteWideTiles by rememberSaveable { mutableStateOf(PanelSettings.configuredWhiteWideTiles(this@CustomizerActivity)) }
                     var lockScreenActions by rememberSaveable { mutableStateOf(PanelSettings.configuredLockScreenActions(this@CustomizerActivity)) }
                     var pageRail by rememberSaveable { mutableStateOf(PanelSettings.configuredPageRail(this@CustomizerActivity)) }
+                    var railIconsExpanded by rememberSaveable { mutableStateOf(false) }
                     var railIcons by remember { mutableStateOf(PanelSettings.configuredRailIcons(this@CustomizerActivity)) }
                     var stockPageDots by rememberSaveable { mutableStateOf(PanelSettings.configuredStockPageDots(this@CustomizerActivity)) }
                     var shadeTheme by rememberSaveable { mutableStateOf(PanelSettings.configuredShadeTheme(this@CustomizerActivity)) }
@@ -507,26 +545,21 @@ open class CustomizerActivity : WidgetActivity() {
                             },
                         )
                         SettingsDivider(colors)
-                        SettingsRow(
-                            colors,
-                            stringResource(R.string.grid_shade_theme),
-                            value = stringResource(
-                                when (shadeTheme) {
-                                    PanelSettings.ShadeTheme.SYSTEM -> R.string.grid_shade_theme_system
-                                    PanelSettings.ShadeTheme.DARK -> R.string.grid_shade_theme_dark
-                                    PanelSettings.ShadeTheme.LIGHT -> R.string.grid_shade_theme_light
-                                }
+                        OverlayDropdownMenu(
+                            colors, stringResource(R.string.grid_shade_theme), SettingsIcon.COLOR_SCHEME,
+                            listOf(
+                                stringResource(R.string.grid_shade_theme_system),
+                                stringResource(R.string.grid_shade_theme_dark),
+                                stringResource(R.string.grid_shade_theme_light),
                             ),
-                            onClick = {
-                                // Tapping cycles system, dark, light, like the folder tile size.
-                                val themes = PanelSettings.ShadeTheme.entries
-                                val next = themes[(shadeTheme.ordinal + 1) % themes.size]
-                                shadeTheme = next
-                                saveSetting({ PanelSettings.setShadeTheme(applicationContext, next) }) {
-                                    if (shadeTheme == next) shadeTheme = PanelSettings.configuredShadeTheme(applicationContext)
-                                }
-                            },
-                        )
+                            selected = shadeTheme.ordinal,
+                        ) { index ->
+                            val theme = PanelSettings.ShadeTheme.entries[index]
+                            shadeTheme = theme
+                            saveSetting({ PanelSettings.setShadeTheme(applicationContext, theme) }) {
+                                if (shadeTheme == theme) shadeTheme = PanelSettings.configuredShadeTheme(applicationContext)
+                            }
+                        }
                         SettingsDivider(colors)
                         SettingsToggle(stringResource(R.string.grid_white_wide_tiles),
                             stringResource(R.string.grid_white_wide_tiles_help), whiteWideTiles) { checked ->
@@ -563,24 +596,45 @@ open class CustomizerActivity : WidgetActivity() {
                             }
                         }
                         if (pageRail) {
-                            railIcons.forEachIndexed { page, icon ->
-                                SettingsDivider(colors)
-                                SettingsRow(
-                                    colors,
-                                    if (page == 0) stringResource(R.string.grid_page_rail_icon_main)
-                                    else stringResource(R.string.grid_page_rail_icon_panel, page),
-                                    value = stringResource(railIconLabel(icon)),
-                                    onClick = {
-                                        // Tapping cycles through the marks, like a compact picker.
-                                        val next = PanelSettings.RAIL_ICONS[
-                                            (PanelSettings.RAIL_ICONS.indexOf(icon) + 1) % PanelSettings.RAIL_ICONS.size]
-                                        val updated = railIcons.toMutableList().also { it[page] = next }
-                                        railIcons = updated
-                                        saveSetting({ PanelSettings.setRailIcons(applicationContext, updated) }) {
-                                            railIcons = PanelSettings.configuredRailIcons(applicationContext)
+                            SettingsDivider(colors)
+                            SettingsRow(
+                                colors, stringResource(R.string.grid_page_rail_icons),
+                                expanded = railIconsExpanded,
+                                onClick = { railIconsExpanded = !railIconsExpanded },
+                            )
+                            AnimatedVisibility(railIconsExpanded) {
+                                Column {
+                                    val marks = PanelSettings.RAIL_ICONS
+                                    val choices = marks.map { mark ->
+                                        DropdownItem(
+                                            text = stringResource(railIconLabel(mark)),
+                                            icon = { modifier ->
+                                                Icon(
+                                                    painterResource(railIconDrawable(mark)), null,
+                                                    modifier.size(20.dp), tint = colors.accent,
+                                                )
+                                            },
+                                        )
+                                    }
+                                    railIcons.forEachIndexed { page, icon ->
+                                        SettingsDivider(colors)
+                                        ChoiceOverlay(
+                                            colors,
+                                            if (page == 0) stringResource(R.string.grid_page_rail_icon_main)
+                                            else stringResource(R.string.grid_page_rail_icon_panel, page),
+                                            choices,
+                                            selected = marks.indexOf(icon),
+                                        ) { index ->
+                                            val updated = railIcons.toMutableList().also { it[page] = marks[index] }
+                                            railIcons = updated
+                                            saveSetting({ PanelSettings.setRailIcons(applicationContext, updated) }) {
+                                                if (railIcons == updated) {
+                                                    railIcons = PanelSettings.configuredRailIcons(applicationContext)
+                                                }
+                                            }
                                         }
-                                    },
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -613,8 +667,13 @@ open class CustomizerActivity : WidgetActivity() {
                 Page.GRID_APPEARANCE -> GridAppearance(colors)
                 Page.SETTINGS -> {
                     SettingsGroup(colors) {
-                        SettingsRow(colors, stringResource(R.string.dashboard_language), icon = SettingsIcon.LANGUAGE,
-                            value = selectedLanguageName(), modifier = anchor(Page.LANGUAGE), onClick = { openPage(Page.LANGUAGE) })
+                        LanguageMenu(colors)
+                        SettingsDivider(colors)
+                        OverlayDropdownMenu(
+                            colors, stringResource(R.string.dashboard_color_scheme), SettingsIcon.COLOR_SCHEME,
+                            listOf("Yamada", stringResource(R.string.dashboard_color_system), "COUI"),
+                            selected = palette.ordinal,
+                        ) { updateColorScheme(SettingsPalette.entries[it]) }
                     }
                 }
                 Page.DIAGNOSTICS -> {
@@ -639,7 +698,6 @@ open class CustomizerActivity : WidgetActivity() {
                         ) { includeLogs = it }
                     }
                 }
-                Page.LANGUAGE -> LanguageContent(colors)
                 Page.CONTRIBUTORS -> ContributorsContent(colors)
             }
         }
@@ -714,14 +772,19 @@ open class CustomizerActivity : WidgetActivity() {
         var pendingTarget by remember { mutableStateOf<Restart?>(null) }
         var confirm by rememberSaveable { mutableStateOf(false) }
         var confirmed by remember { mutableStateOf(false) }
-        Box(modifier) {
+        val buttonAnchor = rememberPreciseClickState()
+        var buttonBounds by remember { mutableStateOf<IntRect?>(null) }
+        val popupPosition = remember(buttonBounds) { choicePopupPosition(buttonBounds, fromButton = true) }
+        Box(modifier.preciseClickAnchor(buttonAnchor).onGloballyPositioned { buttonBounds = popupBounds(it) }) {
             IconButton(onClick = { show = !show }, enabled = restarting == null && exporting == null && target == null && pendingTarget == null,
                 material = true) {
                 Icon(painterResource(R.drawable.ic_dashboard_restart), stringResource(R.string.restart_group),
                     Modifier.size(22.dp), tint = colors.accent)
             }
-            OverlayListPopup(show = show, alignment = PopupPositionProvider.Align.End, minWidth = 224.dp,
-                renderInRootScaffold = false, onDismissRequest = { show = false },
+            WindowListPopup(show = show, minWidth = 224.dp,
+                alignment = PopupPositionProvider.Align.End, preciseClickState = buttonAnchor,
+                popupPositionProvider = popupPosition, enableWindowDim = false,
+                materialBlur = true, materialEffect = true, onDismissRequest = { show = false },
                 onDismissFinished = {
                     pendingTarget?.let {
                         target = it
@@ -773,34 +836,117 @@ open class CustomizerActivity : WidgetActivity() {
         }
     }
 
-    private fun selectedLanguageName(): String {
-        val selected = getSystemService(LocaleManager::class.java).applicationLocales[0]
-        return selected?.getDisplayName(selected) ?: getString(R.string.dashboard_language_system)
+    @Composable
+    private fun LanguageMenu(colors: SettingsColors) {
+        val manager = getSystemService(LocaleManager::class.java)
+        val current = manager.applicationLocales[0]
+        val locales = remember {
+            val supported = LocaleConfig(this).supportedLocales ?: LocaleList.getEmptyLocaleList()
+            List(supported.size()) { supported[it] }
+        }
+        val choices = listOf(stringResource(R.string.dashboard_language_system)) + locales.map { locale ->
+            locale.getDisplayName(locale).replaceFirstChar { it.titlecase(locale) }
+        }
+        OverlayDropdownMenu(
+            colors, stringResource(R.string.dashboard_language), SettingsIcon.LANGUAGE,
+            choices, selected = locales.indexOf(current) + 1,
+        ) { index ->
+            manager.applicationLocales = if (index == 0) LocaleList.getEmptyLocaleList()
+            else LocaleList(locales[index - 1])
+        }
     }
 
     @Composable
-    private fun LanguageContent(colors: SettingsColors) {
-        val manager = getSystemService(LocaleManager::class.java)
-        val selected = manager.applicationLocales[0]
-        val supported = remember { LocaleConfig(this).supportedLocales ?: LocaleList.getEmptyLocaleList() }
-        val selectedLabel = stringResource(R.string.dashboard_language_selected)
-        SettingsGroup(colors) {
-            SettingsRow(colors, stringResource(R.string.dashboard_language_system),
-                value = selectedLabel.takeIf { selected == null },
-                onClick = { manager.applicationLocales = LocaleList.getEmptyLocaleList() })
-            repeat(supported.size()) { index ->
-                val locale = supported[index] ?: return@repeat
-                SettingsDivider(colors)
-                SettingsRow(colors, locale.getDisplayName(locale).replaceFirstChar { it.titlecase(locale) },
-                    value = selectedLabel.takeIf { locale == selected },
-                    onClick = { manager.applicationLocales = LocaleList(locale) })
+    private fun OverlayDropdownMenu(
+        colors: SettingsColors,
+        title: String,
+        icon: SettingsIcon,
+        choices: List<String>,
+        selected: Int,
+        onSelect: (Int) -> Unit,
+    ) = ChoiceOverlay(colors, title, choices.map { DropdownItem(text = it) }, selected, icon, onSelect)
+
+    @Composable
+    private fun ChoiceOverlay(
+        colors: SettingsColors,
+        title: String,
+        choices: List<DropdownItem>,
+        selected: Int,
+        icon: SettingsIcon? = null,
+        onSelect: (Int) -> Unit,
+    ) {
+        var expanded by remember { mutableStateOf(false) }
+        var pendingChoice by remember { mutableStateOf<Int?>(null) }
+        val rowAnchor = rememberPreciseClickState()
+        var rowBounds by remember { mutableStateOf<IntRect?>(null) }
+        val popupPosition = remember(rowBounds) { choicePopupPosition(rowBounds, fromButton = false) }
+        Box(Modifier.fillMaxWidth().preciseClickAnchor(rowAnchor).onGloballyPositioned { rowBounds = popupBounds(it) }) {
+            SettingsRow(colors, title, icon = icon, value = choices.getOrNull(selected)?.text, dropdown = true,
+                onClick = { if (pendingChoice == null) expanded = true })
+            OverlayListPopup(
+                show = expanded,
+                alignment = PopupPositionProvider.Align.End,
+                preciseClickState = rowAnchor,
+                popupPositionProvider = popupPosition,
+                minWidth = 192.dp,
+                renderInRootScaffold = false,
+                materialBlur = true,
+                materialEffect = true,
+                onDismissRequest = { expanded = false },
+                onDismissFinished = {
+                    val choice = pendingChoice
+                    pendingChoice = null
+                    if (choice != null && choice != selected) onSelect(choice)
+                },
+            ) {
+                ListPopupColumn {
+                    choices.forEachIndexed { index, item ->
+                        DropdownImpl(item, choices.size, isSelected = index == selected,
+                            index = index) {
+                            pendingChoice = index
+                            expanded = false
+                        }
+                    }
+                }
             }
         }
     }
 
+    private fun popupBounds(coordinates: LayoutCoordinates): IntRect {
+        val bounds = coordinates.boundsInWindow()
+        return IntRect(bounds.left.roundToInt(), bounds.top.roundToInt(),
+            bounds.right.roundToInt(), bounds.bottom.roundToInt())
+    }
+
+    private fun choicePopupPosition(source: IntRect?, fromButton: Boolean): PopupPositionProvider =
+        object : PopupPositionProvider {
+            override fun getMargins() = PaddingValues(8.dp)
+
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowBounds: IntRect,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+                popupMargin: IntRect,
+                alignment: PopupPositionProvider.Align,
+            ): IntOffset {
+                val anchor = source ?: anchorBounds
+                val left = if (layoutDirection == LayoutDirection.Ltr) anchor.right - popupContentSize.width
+                    else anchor.left
+                val top = if (fromButton) anchor.top
+                    else anchor.top + (anchor.height - popupContentSize.height) / 2
+                val minX = windowBounds.left + popupMargin.left
+                val maxX = windowBounds.right - popupMargin.right - popupContentSize.width
+                val minY = windowBounds.top + popupMargin.top
+                val maxY = windowBounds.bottom - popupMargin.bottom - popupContentSize.height
+                return IntOffset(left.coerceIn(minX, maxX.coerceAtLeast(minX)),
+                    top.coerceIn(minY, maxY.coerceAtLeast(minY)))
+            }
+        }
+
     private fun LazyListScope.HomeContent(colors: SettingsColors, connected: Boolean) {
         item("hero") {
-            YamadaHero(version)
+            YamadaHero(version, colors.palette)
         }
         item("status") {
             SettingsGroup(colors, stringResource(R.string.dashboard_status)) {
@@ -830,6 +976,9 @@ open class CustomizerActivity : WidgetActivity() {
                 SettingsDivider(colors)
                 SettingsRow(colors, stringResource(R.string.customizer_settings), icon = SettingsIcon.SETTINGS,
                     modifier = anchor(Page.SETTINGS), onClick = { openPage(Page.SETTINGS) })
+                SettingsDivider(colors)
+                SettingsRow(colors, stringResource(R.string.dashboard_export_diagnostics), icon = SettingsIcon.DIAGNOSTICS,
+                    modifier = anchor(Page.DIAGNOSTICS), onClick = { openPage(Page.DIAGNOSTICS) })
             }
         }
         item("contributors") {
@@ -843,11 +992,11 @@ open class CustomizerActivity : WidgetActivity() {
                 SettingsRow(colors, stringResource(R.string.dashboard_telegram), icon = SettingsIcon.TELEGRAM,
                     onClick = { openDashboardLink("https://t.me/CherryPickIcons") })
                 SettingsDivider(colors)
+                SettingsRow(colors, "Kostubet Topics", icon = SettingsIcon.TELEGRAM,
+                    onClick = { openDashboardLink("https://t.me/KostubetTopics") })
+                SettingsDivider(colors)
                 SettingsRow(colors, stringResource(R.string.dashboard_repository), icon = SettingsIcon.REPOSITORY,
                     onClick = { openDashboardLink("https://github.com/immorgue/immo.yamada") })
-                SettingsDivider(colors)
-                SettingsRow(colors, stringResource(R.string.dashboard_export_diagnostics), icon = SettingsIcon.DIAGNOSTICS,
-                    modifier = anchor(Page.DIAGNOSTICS), onClick = { openPage(Page.DIAGNOSTICS) })
             }
         }
         item("version") {
@@ -864,16 +1013,13 @@ open class CustomizerActivity : WidgetActivity() {
 
     @Composable
     private fun ContributorsContent(colors: SettingsColors) {
-        SettingsGroup(colors, stringResource(R.string.dashboard_authors)) {
-            SettingsRow(colors, "@immorgue")
-        }
         SettingsGroup(colors, stringResource(R.string.dashboard_project_contributors)) {
+            SettingsRow(colors, "immorgue", avatar = R.drawable.contributor_immorgue)
+            SettingsDivider(colors)
+            SettingsRow(colors, "Seraphim", avatar = R.drawable.contributor_seraphim)
+        }
+        SettingsGroup(colors, stringResource(R.string.dashboard_project_helpers)) {
             SettingsRow(colors, "Kostubet", summary = "UI source code")
-            SettingsDivider(colors)
-            SettingsRow(colors, "Kostubet Topics", icon = SettingsIcon.TELEGRAM,
-                onClick = { openDashboardLink("https://t.me/KostubetTopics") })
-            SettingsDivider(colors)
-            SettingsRow(colors, "Seraphim")
         }
     }
 
@@ -887,7 +1033,7 @@ open class CustomizerActivity : WidgetActivity() {
         val widgetSummary = stringResource(R.string.widgets_summary)
         val appearanceTitle = stringResource(R.string.grid_appearance)
         val appearanceSummary = stringResource(R.string.grid_appearance_help)
-        val terms = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+        val terms = remember(query) { query.trim().split(Regex("\\s+")).filter(String::isNotEmpty) }
         fun matches(title: String, summary: String) = terms.all { "$title $summary".contains(it, ignoreCase = true) }
         val grid = matches(gridTitle, gridSummary)
         val widgets = matches(widgetTitle, widgetSummary)
@@ -932,4 +1078,13 @@ private fun folderTileSizeLabel(size: String): Int = when (size) {
     "2x2" -> R.string.grid_folder_tile_size_2x2
     "4x1" -> R.string.grid_folder_tile_size_4x1
     else -> R.string.grid_folder_tile_size_1x1
+}
+
+private fun railIconDrawable(icon: String): Int = when (icon) {
+    "heart" -> R.drawable.ic_rail_heart
+    "music" -> R.drawable.ic_rail_music
+    "signal" -> R.drawable.ic_rail_signal
+    "star" -> R.drawable.ic_rail_star
+    "home" -> R.drawable.ic_rail_home
+    else -> R.drawable.ic_rail_dot
 }

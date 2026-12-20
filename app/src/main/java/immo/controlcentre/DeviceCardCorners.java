@@ -149,7 +149,8 @@ final class DeviceCardCorners {
                 Drawable background = inner == null ? null : inner.getBackground();
                 Drawable blur = (Drawable) call(card, "getBlurDrawable");
                 String path = "none";
-                if (blur != null && call(blur, "getPathProvider") instanceof Object provider) {
+                Object provider = blur == null ? null : call(blur, "getPathProvider");
+                if (provider != null) {
                     path = provider.getClass().getSimpleName() + " r=" + call(provider, "getCornerRadius", blur)
                             + " w=" + call(provider, "getCornerWeight", blur);
                 }

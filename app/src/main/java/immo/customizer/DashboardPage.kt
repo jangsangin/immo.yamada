@@ -7,7 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +24,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -69,6 +70,9 @@ internal fun DashboardPage(
     scroll: LazyListState = rememberLazyListState(),
     itemSpacing: Dp = 10.dp,
     searchState: TopAppBarSearchState? = null,
+    resizeForIme: Boolean = false,
+    popupTint: Color = Color.Unspecified,
+    captureBackdrop: Boolean = true,
     header: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
     contentModifier: Modifier = Modifier,
@@ -83,11 +87,12 @@ internal fun DashboardPage(
             (windowSize.width >= windowSize.height && windowSize.width.toDp() >= 600.dp)
     }
     val colors = COUITheme.colorScheme
-    val popupMaterial = remember(backdrop) {
+    val popupMaterial = remember(backdrop, popupTint) {
         MaterialBlurProvider { spec, shape ->
             Modifier.couiMaterialBlur(backdrop = backdrop, shape = shape, style = MaterialBlurStyle(
                 blurRadiusPx = spec.blurRadiusPx,
-                mixColor = spec.mixColor,
+                mixColor = if (popupTint == Color.Unspecified) spec.mixColor
+                    else lerp(spec.mixColor, popupTint.copy(alpha = spec.mixColor.alpha), .24f),
                 blendColor = spec.blendColor,
                 blendMode = when (spec.blendMode) {
                     MaterialBlurBlendMode.Overlay -> MaterialBlendMode.Overlay
@@ -99,12 +104,12 @@ internal fun DashboardPage(
         }
     }
     Scaffold(
-        modifier = Modifier.fillMaxSize().imePadding(),
+        modifier = Modifier.fillMaxSize(),
         topBar = {
             CompositionLocalProvider(
-                LocalMaterialBackdrop provides material,
-                LocalPopupMaterialBlur provides popupMaterial,
-                LocalDashboardBackdrop provides backdrop,
+                LocalMaterialBackdrop provides material.takeIf { captureBackdrop },
+                LocalPopupMaterialBlur provides popupMaterial.takeIf { captureBackdrop },
+                LocalDashboardBackdrop provides backdrop.takeIf { captureBackdrop },
             ) {
                 val navigation: @Composable () -> Unit = {
                     if (onBack != null) {
@@ -120,7 +125,7 @@ internal fun DashboardPage(
                         scrollOffsetPx = behavior.glowScrollOffsetPx(),
                         isDark = colors.isDark,
                         baseColor = colors.backgroundWithCard,
-                        enabled = true,
+                        enabled = captureBackdrop,
                     )
                 }
                 if (wide && onBack != null) {
@@ -148,22 +153,32 @@ internal fun DashboardPage(
         },
     ) { insets ->
         val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val padding = remember(insets, navigation, dockSpace) { DashboardListPadding(insets, navigation, dockSpace) }
+        val ime = if (resizeForIme) WindowInsets.ime.asPaddingValues() else null
+        val padding = remember(insets, navigation, dockSpace, ime) {
+            DashboardListPadding(insets, navigation, dockSpace, ime)
+        }
         Box(
-            Modifier.fillMaxSize().layerBackdrop(backdrop).background(colors.backgroundWithCard),
+            Modifier.fillMaxSize().then(if (captureBackdrop) Modifier.layerBackdrop(backdrop) else Modifier)
+                .background(colors.backgroundWithCard),
             contentAlignment = Alignment.TopCenter,
         ) {
-            LazyColumn(
-                modifier = Modifier.widthIn(max = 640.dp).fillMaxSize().then(contentModifier)
-                    .scrollEndHaptic().overScrollVertical()
-                    .nestedScroll(behavior.nestedScrollConnection),
-                state = scroll,
-                contentPadding = padding,
-                overscrollEffect = null,
-                flingBehavior = rememberCOUIFlingBehavior(),
-                verticalArrangement = Arrangement.spacedBy(itemSpacing),
-                content = content,
-            )
+            CompositionLocalProvider(
+                LocalMaterialBackdrop provides material.takeIf { captureBackdrop },
+                LocalPopupMaterialBlur provides popupMaterial.takeIf { captureBackdrop },
+                LocalDashboardBackdrop provides backdrop.takeIf { captureBackdrop },
+            ) {
+                LazyColumn(
+                    modifier = Modifier.widthIn(max = 640.dp).fillMaxSize().then(contentModifier)
+                        .scrollEndHaptic().overScrollVertical()
+                        .nestedScroll(behavior.nestedScrollConnection),
+                    state = scroll,
+                    contentPadding = padding,
+                    overscrollEffect = null,
+                    flingBehavior = rememberCOUIFlingBehavior(),
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
+                    content = content,
+                )
+            }
         }
     }
 }
@@ -172,9 +187,11 @@ private class DashboardListPadding(
     private val scaffold: PaddingValues,
     private val navigation: Dp,
     private val dockSpace: Dp,
+    private val ime: PaddingValues?,
 ) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection) = scaffold.calculateLeftPadding(layoutDirection) + 16.dp
     override fun calculateRightPadding(layoutDirection: LayoutDirection) = scaffold.calculateRightPadding(layoutDirection) + 16.dp
     override fun calculateTopPadding() = scaffold.calculateTopPadding() + 12.dp
-    override fun calculateBottomPadding() = maxOf(scaffold.calculateBottomPadding(), navigation) + dockSpace + 18.dp
+    override fun calculateBottomPadding() =
+        maxOf(maxOf(scaffold.calculateBottomPadding(), navigation) + dockSpace, ime?.calculateBottomPadding() ?: 0.dp) + 18.dp
 }
