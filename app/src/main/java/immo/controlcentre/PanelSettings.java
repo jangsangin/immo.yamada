@@ -20,10 +20,6 @@ public final class PanelSettings {
     static final String CASCADE = "opening_cascade";
     private static final int DEFAULT_CASCADE = 100;
     static final String APPEARANCE = "tile_appearance";
-    /**
-     * Control centre theme (from Yamada 1.0.180): one of "system", "dark" or "light"; absent means "system", where the
-     * panel follows the system dark mode like stock.
-     */
     static final String SHADE_THEME = "shade_theme";
 
     public enum ShadeTheme {
@@ -63,7 +59,8 @@ public final class PanelSettings {
     static final String WHITE_WIDE_TILES = "white_wide_tiles";
     /** Vertical panel rail at the right edge that switches between the grid panels; absent means off. */
     static final String PAGE_RAIL = "page_rail";
-    /** Tiles act on the lock screen (tap, long press, folders) without the unlock screen; absent means off. */
+    /** Tiles can act on the lock screen when the firmware allows the action. */
+    static final boolean DEFAULT_LOCK_SCREEN_ACTIONS = true;
     static final String LOCK_SCREEN_ACTIONS = "lock_screen_actions";
     /**
      * Mark of each panel on the page rail, like favourites: a comma list of {@link #RAIL_ICONS} names for the
@@ -267,7 +264,7 @@ public final class PanelSettings {
     }
 
     public static boolean configuredLockScreenActions(Context context) {
-        return local(context).getBoolean(LOCK_SCREEN_ACTIONS, false);
+        return local(context).getBoolean(LOCK_SCREEN_ACTIONS, DEFAULT_LOCK_SCREEN_ACTIONS);
     }
 
     public static boolean setLockScreenActions(Context context, boolean enabled) {
@@ -394,8 +391,8 @@ public final class PanelSettings {
                     || !folderTileSize.equals(preferences.getString(FOLDER_TILE_SIZE, ""))
                     || preferences.getBoolean(WHITE_WIDE_TILES, false) != whiteWideTiles
                     || preferences.getBoolean(PAGE_RAIL, false) != pageRail
+                    || preferences.getBoolean(LOCK_SCREEN_ACTIONS, DEFAULT_LOCK_SCREEN_ACTIONS) != lockScreenActions
                     || preferences.getBoolean(STOCK_PAGE_DOTS, false) != stockPageDots
-                    || preferences.getBoolean(LOCK_SCREEN_ACTIONS, false) != lockScreenActions
                     || !railIcons.equals(preferences.getString(PAGE_RAIL_ICONS, ""))) {
                 if (!preferences.edit().putBoolean(ENABLED, enabled)
                         .putBoolean(MODULE_ENABLED, moduleEnabled).putInt(CASCADE, cascade)

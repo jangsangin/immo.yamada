@@ -1,6 +1,9 @@
 package immo.customizer
 
+import android.content.Context
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,8 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
@@ -29,9 +36,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import immo.yamada.R
+import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.DropdownArrowEndAction
 import io.github.suqi8.coui.kmp.basic.HorizontalDivider
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.SmallTitle
@@ -44,17 +53,56 @@ import io.github.suqi8.coui.kmp.effect.MaterialBackdropProvider
 import io.github.suqi8.coui.kmp.theme.darkColorScheme
 import io.github.suqi8.coui.kmp.theme.lightColorScheme
 
-@Composable
-internal fun rememberSettingsColors(dark: Boolean): SettingsColors {
-    val accent = colorResource(if (dark) android.R.color.system_accent1_300 else android.R.color.system_accent1_600)
-    val fill = colorResource(android.R.color.system_accent1_700)
-    val neutral = colorResource(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
-    return remember(dark, accent, fill, neutral) { SettingsColors(dark, accent, fill, neutral) }
+internal enum class SettingsPalette(val key: String) {
+    YAMADA("yamada"), SYSTEM("system"), COUI("coui");
+
+    companion object {
+        fun preferences(context: Context) = context.getSharedPreferences("customizer_ui", Context.MODE_PRIVATE)
+
+        fun read(context: Context): SettingsPalette {
+            val preferences = preferences(context)
+            val stored = preferences.getString("color_scheme", null)
+            return entries.firstOrNull { it.key == stored }
+                ?: if (preferences.getBoolean("yamada_colors", false)) YAMADA else SYSTEM
+        }
+    }
 }
 
-internal class SettingsColors(dark: Boolean, val accent: Color, fill: Color, neutral: Color) {
-    val canvas = lerp(neutral, accent, if (dark) .035f else .025f)
-    val card = lerp(if (dark) Color(0xFF262626) else Color.White, accent, if (dark) .075f else .02f)
+@Composable
+internal fun rememberSettingsColors(dark: Boolean, palette: SettingsPalette): SettingsColors {
+    if (palette == SettingsPalette.COUI) {
+        return remember(dark) {
+            val blue = if (dark) Color(0xFF1A8CFF) else Color(0xFF0080FF)
+            SettingsColors(
+                dark, if (dark) blue else Color(0xFF0067CD), blue,
+                if (dark) Color.Black else Color(0xFFF0F1F3),
+                if (dark) Color(0xFF1C1C1E) else Color.White,
+                palette,
+            )
+        }
+    }
+    val yamada = palette == SettingsPalette.YAMADA
+    val accent = if (yamada) {
+        if (dark) Color(0xFFF2A5B9) else Color(0xFF922744)
+    } else colorResource(if (dark) android.R.color.system_accent1_300 else android.R.color.system_accent1_600)
+    val fill = if (yamada) {
+        if (dark) Color(0xFF963653) else Color(0xFF922744)
+    } else colorResource(android.R.color.system_accent1_700)
+    val neutral = if (yamada) {
+        if (dark) Color(0xFF1D1619) else colorResource(R.color.launcher_paper)
+    } else colorResource(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
+    val card = if (yamada) {
+        if (dark) Color(0xFF2C2025) else Color(0xFFFFFBF7)
+    } else lerp(if (dark) Color(0xFF262626) else Color.White, accent, if (dark) .075f else .02f)
+    val canvas = if (yamada) neutral else lerp(neutral, accent, if (dark) .035f else .025f)
+    return remember(dark, accent, fill, canvas, card, yamada) {
+        SettingsColors(dark, accent, fill, canvas, card, palette)
+    }
+}
+
+internal class SettingsColors(
+    dark: Boolean, val accent: Color, fill: Color, val canvas: Color, val card: Color, val palette: SettingsPalette,
+) {
     val primary = if (dark) Color(0xE6FFFFFF) else Color(0xE6000000)
     val secondary = if (dark) Color(0x8AFFFFFF) else Color(0x8A000000)
     val divider = if (dark) Color(0x33FFFFFF) else Color(0x1F000000)
@@ -106,12 +154,13 @@ internal enum class SettingsIcon(val drawable: Int) {
     GRID(R.drawable.ic_module_controls),
     WIDGETS(R.drawable.ic_module_widgets),
     SETTINGS(R.drawable.ic_dashboard_settings),
-    ABOUT(R.drawable.ic_tab_about),
-    TELEGRAM(R.drawable.ic_settings_messages),
+    ABOUT(R.drawable.ic_settings_contributors),
+    TELEGRAM(R.drawable.ic_settings_telegram),
     REPOSITORY(R.drawable.ic_settings_code),
     DIAGNOSTICS(R.drawable.ic_settings_export),
     LANGUAGE(R.drawable.ic_settings_language),
     APPEARANCE(R.drawable.ic_settings_appearance),
+    COLOR_SCHEME(R.drawable.ic_settings_paint_brush),
 }
 
 @Composable
@@ -127,12 +176,16 @@ internal fun rememberSettingsBackdrop(backdrop: LayerBackdrop): MaterialBackdrop
 
 @Composable
 internal fun SettingsPage(
+    colors: SettingsColors,
     title: String,
     backLabel: String,
     onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    DashboardPage(title, backLabel = backLabel, onBack = onBack) {
+    DashboardPage(
+        title, backLabel = backLabel, onBack = onBack,
+        popupTint = if (colors.palette == SettingsPalette.COUI) Color.Unspecified else colors.accent,
+    ) {
         item("settings") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
         }
@@ -172,28 +225,49 @@ internal fun SettingsRow(
     summary: String? = null,
     value: String? = null,
     icon: SettingsIcon? = null,
+    avatar: Int? = null,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    dropdown: Boolean = false,
+    expanded: Boolean? = null,
     onClick: (() -> Unit)? = null,
 ) {
     BasicComponent(
         title = title, summary = summary, enabled = enabled, onClick = onClick,
-        insideMargin = if (icon == null) preferencePadding else modulePadding,
+        insideMargin = if (icon == null && avatar == null) preferencePadding else modulePadding,
         modifier = modifier.heightIn(min = 54.dp),
-        startAction = if (icon == null) null else {
-            {
-                Icon(
-                    painterResource(icon.drawable), contentDescription = null,
-                    modifier = Modifier.size(23.dp), tint = colors.accent,
-                )
+        startAction = when {
+            avatar != null -> {
+                {
+                    Image(
+                        painterResource(avatar), contentDescription = null,
+                        modifier = Modifier.size(40.dp).clip(SquircleShape(11.dp)),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
             }
+            icon != null -> {
+                {
+                    Icon(
+                        painterResource(icon.drawable), contentDescription = null,
+                        modifier = Modifier.size(23.dp), tint = colors.accent,
+                    )
+                }
+            }
+            else -> null
         },
         endActions = {
             if (value != null) Text(value, color = colors.secondary, fontSize = 14.sp)
-            if (onClick != null) {
+            if (dropdown) {
+                DropdownArrowEndAction(actionColor = colors.chevron)
+            } else if (onClick != null) {
+                val rotation by animateFloatAsState(
+                    if (expanded == null) 0f else if (expanded) -90f else 90f,
+                    label = "disclosure",
+                )
                 Icon(
                     painterResource(R.drawable.coui_btn_next_normal), contentDescription = null,
-                    modifier = Modifier.width(12.dp).height(24.dp), tint = colors.chevron,
+                    modifier = Modifier.width(12.dp).height(24.dp).rotate(rotation), tint = colors.chevron,
                 )
             }
         },

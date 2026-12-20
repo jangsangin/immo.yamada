@@ -684,6 +684,21 @@ final class NativeWidgets {
             ((SliderFrame) view).setHorizontal(span.equals(TileLayout.Span.WIDE));
         }
 
+        void refreshMaterial(View view) {
+            if (!(view instanceof SliderFrame frame) || frame.progress == null) return;
+            frame.releaseMaterial();
+            frame.invalidate();
+            try {
+                Class<?> type = frame.progress.getClass();
+                var mix = type.getField("isSupportMixColor");
+                type.getMethod("updateColor", boolean.class, boolean.class)
+                        .invoke(frame.progress, mix.getBoolean(frame.progress), false);
+                frame.progress.invalidate();
+            } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                // Older ROMs refresh the seek bar from their native configuration callback.
+            }
+        }
+
         @Override public View createView(TileLayout.Span span) {
             if (pair != null && pair.failed()) return null;
             try {
@@ -711,8 +726,8 @@ final class NativeWidgets {
 
         @Override public void start(Consumer<State> observer) {
             listening = true;
-            String label = brightness ? NativeTile.localized(context, "Brightness", "Яркость")
-                    : NativeTile.localized(context, "Volume", "Громкость");
+            String label = brightness ? NativeTile.localized(context, "Brightness", "Яркость", "亮度", "밝기")
+                    : NativeTile.localized(context, "Volume", "Громкость", "音量", "볼륨");
             observer.accept(new State(label, "", null, brightness ? "☀︎" : "◖))",
                     0xff434b55, 1, false, false));
             updateListening();
@@ -735,22 +750,6 @@ final class NativeWidgets {
             if (acquiredFromPair) {
                 pair.release();
                 acquiredFromPair = false;
-            }
-        }
-
-        /** Rebuilds the slider's material after a control centre theme change (Yamada 1.0.180). */
-        void refreshMaterial(View view) {
-            if (!(view instanceof SliderFrame frame) || frame.progress == null) return;
-            frame.releaseMaterial();
-            frame.invalidate();
-            try {
-                Class<?> type = frame.progress.getClass();
-                var mix = type.getField("isSupportMixColor");
-                type.getMethod("updateColor", boolean.class, boolean.class)
-                        .invoke(frame.progress, mix.getBoolean(frame.progress), false);
-                frame.progress.invalidate();
-            } catch (ReflectiveOperationException | RuntimeException unavailable) {
-                // Older ROMs refresh the seek bar from their native configuration callback.
             }
         }
 
@@ -802,9 +801,8 @@ final class NativeWidgets {
         @Override public void start(Consumer<State> observer) {
             brightness.start(state -> { });
             volume.start(state -> { });
-            String language = context.getResources().getConfiguration().getLocales().get(0).getLanguage();
-            String label = language.equals("ko") ? "밝기 및 볼륨"
-                    : NativeTile.localized(context, "Brightness and volume", "Яркость и громкость");
+            String label = NativeTile.localized(context, "Brightness and volume", "Яркость и громкость",
+                    "亮度和音量", "밝기 및 볼륨");
             observer.accept(new State(label, "", null, "☀︎", 0xff434b55, 1, false, false));
         }
 
@@ -908,7 +906,7 @@ final class NativeWidgets {
         return Math.max(0, Math.min(1, fraction));
     }
 
-    private static final class SliderContour {
+    static final class SliderContour {
         final float ratio;
         private final Path path = new Path();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1334,6 +1332,16 @@ final class NativeWidgets {
             }
         }
 
+        void refreshMaterial(View view) {
+            Player player = players.get(view);
+            if (player == null) return;
+            try {
+                player.view().getClass().getMethod("onDrawableUpdate", boolean.class).invoke(player.view(), false);
+            } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                // The native media controller may already own the resource updates on this ROM.
+            }
+        }
+
         private View useFallback() {
             if (!failedToCreatePlayer && fallbackObserver != null) super.start(fallbackObserver);
             failedToCreatePlayer = true;
@@ -1366,17 +1374,6 @@ final class NativeWidgets {
                 return null;
             } finally {
                 api.inflatingLargePlayer.remove();
-            }
-        }
-
-        /** Takes SystemUI's rebuilt media card material (control centre theme change). */
-        void refreshMaterial(View view) {
-            Player player = players.get(view);
-            if (player == null) return;
-            try {
-                player.view().getClass().getMethod("onDrawableUpdate", boolean.class).invoke(player.view(), false);
-            } catch (ReflectiveOperationException | RuntimeException unavailable) {
-                // The native media controller may already own the resource updates on this ROM.
             }
         }
 

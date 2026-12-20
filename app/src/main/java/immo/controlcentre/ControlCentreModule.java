@@ -357,7 +357,6 @@ public final class ControlCentreModule extends XposedModule {
         }
     }
 
-    /** SystemUI rebuilt its QS materials (theme change): let the grid's native tiles take the new ones. */
     void refreshTileMaterials() {
         if (retiring) return;
         for (PanelSession session : sessions.values()) session.refreshTileMaterials();

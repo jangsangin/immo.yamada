@@ -80,17 +80,17 @@ final class ResizeGrip extends FrameLayout {
         if (width == 0 || height == 0 || Math.abs(radius - cornerRadius) < .5f) return;
         cornerRadius = radius;
         float diagonal = radius * .707107f;
-        float inset = radius - diagonal;
+        float inset = radius - diagonal - .8f * density;
         setTranslationX(width / 2 - inset);
         setTranslationY(height / 2 - inset);
         float centerX = width / 2 - diagonal;
         float centerY = height / 2 - diagonal;
-        float halfSweep = Math.min(37, (float) Math.toDegrees(8 * density / radius));
+        float halfSweep = Math.min(37, (float) Math.toDegrees(9.5f * density / radius));
         arc.rewind();
         arc.addArc(new RectF(centerX - radius, centerY - radius, centerX + radius, centerY + radius),
                 45 - halfSweep, halfSweep * 2);
         outline.rewind();
-        stroke.setStrokeWidth(6.2f * density);
+        stroke.setStrokeWidth(7.5f * density);
         stroke.getFillPath(arc, outline);
         glass.invalidateOutline();
         if (!backdropApplied) applyBackdrop();
@@ -105,16 +105,16 @@ final class ResizeGrip extends FrameLayout {
 
     boolean hit(float x, float y) {
         float dx = x - getX() - getWidth() / 2f, dy = y - getY() - getHeight() / 2f;
-        return getVisibility() == VISIBLE && Math.hypot(dx, dy) <= 13 * density;
+        return getVisibility() == VISIBLE && Math.hypot(dx, dy) <= 16 * density;
     }
 
     @Override protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
-        stroke.setStrokeWidth(6.2f * density);
-        stroke.setColor(dragging ? 0x906a7d89 : 0x78596770);
+        stroke.setStrokeWidth(7.5f * density);
+        stroke.setColor(dragging ? 0xc07b7b7b : 0xa0646464);
         canvas.drawPath(arc, stroke);
         stroke.setStrokeWidth(.8f * density);
-        stroke.setColor(dragging ? 0xaa9babb4 : 0x9a8b99a1);
+        stroke.setColor(dragging ? 0xc0e0e0e0 : 0xb0c3c3c3);
         canvas.drawPath(outline, stroke);
     }
 }

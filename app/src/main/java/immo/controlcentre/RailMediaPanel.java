@@ -2,8 +2,12 @@ package immo.controlcentre;
 
 import android.content.Context;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
 
@@ -41,6 +45,12 @@ final class RailMediaPanel extends FrameLayout {
     }
 
     private boolean touchable;
+    private long sliderDownTime = -1;
+    private final int[] hitLocation = new int[2];
+    private final android.graphics.Rect sliderBounds = new android.graphics.Rect();
+    private View progressSlider, volumeSlider;
+    private boolean transitionLayer;
+    private final Map<View, Float> overlayAlphas = new IdentityHashMap<>();
 
     /**
      * Only the panel on screen takes touches. Rail panels sit above the main grid in the pager, so a hidden
@@ -48,144 +58,101 @@ final class RailMediaPanel extends FrameLayout {
      */
     void setTouchable(boolean touchable) {
         this.touchable = touchable;
+        if (!touchable) sliderDownTime = -1;
         if (player instanceof StockExpandedPlayer stock) stock.setSelectedPanel(touchable);
+    }
+
+    void setShadeTheme(PanelSettings.ShadeTheme theme) {
+        if (player instanceof StockExpandedPlayer stock) stock.setLegacyShadeTheme(theme);
+    }
+
+    boolean ownsSliderGesture(MotionEvent event) {
+        if (!touchable || outputShowing()) return false;
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            sliderDownTime = hitsSlider(event.getRawX(), event.getRawY()) ? event.getDownTime() : -1;
+        }
+        // Both the shade and its pager may ask about the same UP or CANCEL.
+        return sliderDownTime >= 0 && sliderDownTime == event.getDownTime();
+    }
+
+    private boolean hitsSlider(float x, float y) {
+        if (player instanceof RailExpandedPlayer drawn) {
+            player.getLocationOnScreen(hitLocation);
+            return drawn.isSliderHit(x - hitLocation[0], y - hitLocation[1]);
+        }
+        if (progressSlider == null || !progressSlider.isAttachedToWindow()) {
+            progressSlider = findSlider("oplus_media_panel_container_progress", "oplus_media_panel_container_seekbar_parent");
+        }
+        if (volumeSlider == null || !volumeSlider.isAttachedToWindow()) {
+            volumeSlider = findSlider("oplus_media_panel_volume_container_progress", "oplus_media_panel_volume_seekbar_parent");
+        }
+        return hitsSlider(progressSlider, x, y) || hitsSlider(volumeSlider, x, y);
+    }
+
+    private View findSlider(String progress, String container) {
+        View view = MediaSeekbarAppearance.find(player, progress);
+        return view != null ? view : MediaSeekbarAppearance.find(player, container);
+    }
+
+    private boolean hitsSlider(View slider, float x, float y) {
+        if (slider == null || !slider.isEnabled() || !slider.getGlobalVisibleRect(sliderBounds)) return false;
+        getRootView().getLocationOnScreen(hitLocation);
+        sliderBounds.offset(hitLocation[0], hitLocation[1]);
+        return sliderBounds.contains((int) x, (int) y);
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (!touchable) return false;
+        if ((outputShowing() || ownsSliderGesture(event)) && getParent() != null) {
+            getParent().requestDisallowInterceptTouchEvent(true);
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    boolean outputShowing() {
+        return player instanceof StockExpandedPlayer stock && stock.outputShowing();
+    }
+
+    void setOutputShownListener(java.util.function.Consumer<Boolean> listener) {
+        if (player instanceof StockExpandedPlayer stock) stock.setOutputShownListener(listener);
     }
 
     View player() { return player; }
 
-    /** Shows or hides the stock card's artwork blur band (hidden while the panels shrink and swap; ONextBox). */
-    void setPhotoBlurShown(boolean shown) {
-        if (player instanceof StockExpandedPlayer stock) stock.setPhotoBlurShown(shown);
+    void prepareForDisplay() {
+        if (player instanceof StockExpandedPlayer stock) stock.prepareForDisplay();
     }
 
     boolean usesStockCard() { return player instanceof StockExpandedPlayer; }
 
-    private boolean layered;
-
-    /**
-     * The stock card blurs what lies under its title with a ProgressiveBlurOverlay (a background render effect).
-     * Drawn into the rail's own layer while panels move, that effect sees an empty layer and turned into a black
-     * band under the album art (리노, 12-09). Hide those overlays while the card is in a layer, show them at rest.
-     */
-    void setLayered(boolean layered) {
-        if (this.layered == layered || !usesStockCard()) return;
-        this.layered = layered;
-        setPhotoBlurShown(!layered);
-        int found = toggleBlurOverlays(player, layered ? 0f : 1f);
+    void setTransitionLayer(boolean active) {
+        if (transitionLayer == active) return;
+        transitionLayer = active;
+        if (active) {
+            hideProgressiveBlur(player);
+        } else {
+            overlayAlphas.forEach(View::setAlpha);
+        }
         ControlCentreModule.moduleLog(android.util.Log.INFO, ControlCentreModule.TAG, "Rail media: "
-                + (layered ? "hid " : "restored ") + found + " stock title blur overlay(s) for the panel switch", null);
+                + (active ? "hid " : "restored ") + overlayAlphas.size()
+                + " stock title blur overlay(s) for the panel switch", null);
+        if (!active) overlayAlphas.clear();
     }
 
-    private static int toggleBlurOverlays(View view, float alpha) {
-        int found = 0;
+    private void hideProgressiveBlur(View view) {
         if (view.getClass().getName().endsWith("ProgressiveBlurOverlay")) {
-            view.setAlpha(alpha);
-            found++;
+            // The overlay samples an empty render layer during the transition.
+            overlayAlphas.put(view, view.getAlpha());
+            view.setAlpha(0f);
         }
-        if (view instanceof android.view.ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) found += toggleBlurOverlays(group.getChildAt(i), alpha);
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) hideProgressiveBlur(group.getChildAt(i));
         }
-        return found;
-    }
-
-    /** Told when the stock output page opens over the card (true) or closes (false). */
-    void setOutputShownListener(java.util.function.Consumer<Boolean> listener) {
-        if (player instanceof StockExpandedPlayer stock) stock.setOutputShownListener(listener);
     }
 
     @Override public boolean hasOverlappingRendering() {
         // Keep the native card on the window canvas so its backdrop has the correct source.
         return !usesStockCard();
-    }
-
-    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
-        if (!touchable) return false;
-        if (outputShowing()) {
-            // The output page's list scrolls: keep the page pager and the shade from taking its drags.
-            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-            return super.dispatchTouchEvent(event);
-        }
-        if (usesStockCard() && dispatchToSlider(event)) return true;
-        return super.dispatchTouchEvent(event);
-    }
-
-    /** The stock card's slider being dragged (seek or volume), or null. */
-    private View slider;
-    private final int[] panelSpot = new int[2], sliderSpot = new int[2];
-
-    boolean dragsSlider() { return slider != null || outputShowing(); }
-
-    /** The stock output page is open over the card. */
-    private boolean outputShowing() {
-        return player instanceof StockExpandedPlayer stock && stock.outputShowing();
-    }
-
-    /**
-     * Drags on the stock card's seek and volume bars: a touch on a bar, or within a finger's reach of it as on
-     * the stock player, goes straight to that bar for the whole drag, and nothing above (the page pager, the
-     * shade pager, the shade's pull) may take it over.
-     */
-    private boolean dispatchToSlider(android.view.MotionEvent event) {
-        int action = event.getActionMasked();
-        if (action == android.view.MotionEvent.ACTION_DOWN) {
-            slider = sliderNear(event.getX(), event.getY());
-            if (slider == null) return false;
-            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-            ControlCentreModule.moduleLog(android.util.Log.INFO, ControlCentreModule.TAG,
-                    "Rail media: slider drag on " + sliderName(slider), null);
-        }
-        if (slider == null) return false;
-        getLocationInWindow(panelSpot);
-        slider.getLocationInWindow(sliderSpot);
-        android.view.MotionEvent local = android.view.MotionEvent.obtain(event);
-        float y = Math.max(0, Math.min(slider.getHeight() - 1, event.getY() + panelSpot[1] - sliderSpot[1]));
-        local.setLocation(event.getX() + panelSpot[0] - sliderSpot[0], y);
-        slider.dispatchTouchEvent(local);
-        local.recycle();
-        if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) slider = null;
-        else if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-        return true;
-    }
-
-    /** The visible bar under (x, y), or within 18dp above or below it. */
-    private View sliderNear(float x, float y) {
-        java.util.List<View> bars = new java.util.ArrayList<>();
-        collectSliders(player, bars);
-        float reach = 18 * getResources().getDisplayMetrics().density;
-        getLocationInWindow(panelSpot);
-        View best = null;
-        float bestGap = Float.MAX_VALUE;
-        for (View bar : bars) {
-            bar.getLocationInWindow(sliderSpot);
-            float left = sliderSpot[0] - panelSpot[0], top = sliderSpot[1] - panelSpot[1];
-            if (x < left || x > left + bar.getWidth()) continue;
-            float gap = y < top ? top - y : y > top + bar.getHeight() ? y - top - bar.getHeight() : 0;
-            if (gap <= reach && gap < bestGap) {
-                best = bar;
-                bestGap = gap;
-            }
-        }
-        return best;
-    }
-
-    private static void collectSliders(View view, java.util.List<View> out) {
-        if (view.getVisibility() != VISIBLE || !view.isEnabled()) return;
-        String type = view.getClass().getName();
-        if (view instanceof android.widget.AbsSeekBar || type.contains("SeekBar") || type.contains("Slider")) {
-            if (view.getWidth() > 0) out.add(view);
-            return;
-        }
-        if (view instanceof android.view.ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) collectSliders(group.getChildAt(i), out);
-        }
-    }
-
-    private String sliderName(View view) {
-        try {
-            return getResources().getResourceEntryName(view.getId()) + " (" + view.getClass().getSimpleName() + ")";
-        } catch (RuntimeException unnamed) {
-            return view.getClass().getSimpleName();
-        }
     }
 
     /** Bounds of the player in panel coordinates, for centring the small panel on it. */
@@ -204,7 +171,17 @@ final class RailMediaPanel extends FrameLayout {
         super.onMeasure(widthSpec, heightSpec);
     }
 
+    @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        if (player instanceof StockExpandedPlayer stock && stock.usesLegacyCard()) {
+            float density = getResources().getDisplayMetrics().density;
+            int lift = Math.min(Math.round(52 * density), Math.max(0, player.getTop() - Math.round(8 * density)));
+            player.offsetTopAndBottom(-lift);
+        }
+    }
+
     void release() {
+        setTransitionLayer(false);
         removeView(player);
         release.run();
     }
