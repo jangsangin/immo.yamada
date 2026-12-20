@@ -20,6 +20,41 @@ public final class PanelSettings {
     static final String CASCADE = "opening_cascade";
     private static final int DEFAULT_CASCADE = 100;
     static final String APPEARANCE = "tile_appearance";
+    /**
+     * Control centre theme (from Yamada 1.0.180): one of "system", "dark" or "light"; absent means "system", where the
+     * panel follows the system dark mode like stock.
+     */
+    static final String SHADE_THEME = "shade_theme";
+
+    public enum ShadeTheme {
+        SYSTEM, DARK, LIGHT;
+
+        static ShadeTheme read(SharedPreferences preferences) {
+            return switch (preferences.getString(SHADE_THEME, "system")) {
+                case "dark" -> DARK;
+                case "light" -> LIGHT;
+                default -> SYSTEM;
+            };
+        }
+
+        String settingValue() {
+            return switch (this) {
+                case SYSTEM -> "system";
+                case DARK -> "dark";
+                case LIGHT -> "light";
+            };
+        }
+    }
+
+    public static ShadeTheme configuredShadeTheme(Context context) {
+        return ShadeTheme.read(local(context));
+    }
+
+    public static boolean setShadeTheme(Context context, ShadeTheme theme) {
+        if (!local(context).edit().putString(SHADE_THEME, theme.settingValue()).commit()) return false;
+        publishLater(context, true);
+        return true;
+    }
     static final String WIDE_FOLDERS = "wide_folders";
     /** Tile size inside an open folder: one of {@link #FOLDER_TILE_SIZES}; absent falls back to the legacy switch. */
     static final String FOLDER_TILE_SIZE = "folder_tile_size";
@@ -349,10 +384,12 @@ public final class PanelSettings {
             boolean lockScreenActions = configuredLockScreenActions(context);
             String railIcons = formatRailIcons(configuredRailIcons(context));
             String appearance = local(context).getString(APPEARANCE, "");
+            ShadeTheme shadeTheme = configuredShadeTheme(context);
             if (!preferences.contains(ENABLED) || preferences.getBoolean(ENABLED, false) != enabled
                     || moduleEnabled(preferences) != moduleEnabled
                     || preferences.getInt(CASCADE, DEFAULT_CASCADE) != cascade
                     || !appearance.equals(preferences.getString(APPEARANCE, ""))
+                    || ShadeTheme.read(preferences) != shadeTheme
                     || preferences.getBoolean(WIDE_FOLDERS, false) != wideFolders
                     || !folderTileSize.equals(preferences.getString(FOLDER_TILE_SIZE, ""))
                     || preferences.getBoolean(WHITE_WIDE_TILES, false) != whiteWideTiles
@@ -367,7 +404,7 @@ public final class PanelSettings {
                         .putBoolean(WHITE_WIDE_TILES, whiteWideTiles).putBoolean(PAGE_RAIL, pageRail)
                         .putBoolean(STOCK_PAGE_DOTS, stockPageDots)
                         .putBoolean(LOCK_SCREEN_ACTIONS, lockScreenActions)
-                        .putString(PAGE_RAIL_ICONS, railIcons).commit()) {
+                        .putString(PAGE_RAIL_ICONS, railIcons).putString(SHADE_THEME, shadeTheme.settingValue()).commit()) {
                     Log.w(ControlCentreModule.TAG, "Unable to publish grid settings to LSPosed");
                 }
             }
