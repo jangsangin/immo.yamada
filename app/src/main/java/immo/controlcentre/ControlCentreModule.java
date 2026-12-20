@@ -129,6 +129,9 @@ public final class ControlCentreModule extends XposedModule {
             stage = "registering animation hooks";
             api.animation.install(this, this::swipeSession, hooks);
             api.widgets.install(this, hooks);
+            NativePluginTile.installEntranceTap(this, loader, hooks);
+            NativePluginTile.installAttachSize(this, loader, hooks);
+            NativePluginTile.installPanelSize(this, loader, hooks);
             try {
                 api.expandedMedia = new StockExpandedPlayer.Api(loader);
                 api.expandedMedia.install(this, hooks);
@@ -136,6 +139,9 @@ public final class ControlCentreModule extends XposedModule {
                 api.expandedMedia = null;
                 log(Log.INFO, TAG, "Rail media: expanded card API unavailable", unavailable);
             }
+            api.shadeTheme = ShadeThemeHooks.install(this, loader, api.specialModeProvider, hooks);
+            log(Log.INFO, TAG, api.shadeTheme != null ? "Control centre theme ready"
+                    : "Control centre theme unavailable on this firmware");
             installTileDialogAnchors(loader, hooks);
             stage = "registering page gesture hooks";
             installGridPaging(loader, hooks);
@@ -160,7 +166,10 @@ public final class ControlCentreModule extends XposedModule {
                 ensureSession(api, chain.getThisObject());
                 try {
                     PanelSession session = sessions.get(api.root.get(chain.getThisObject()));
-                    if (session != null && !(boolean) chain.getArg(0)) session.resetPageWhenCollapsed();
+                    if (session != null) {
+                        if ((boolean) chain.getArg(0)) session.refreshShadeTheme();
+                        else session.resetPageWhenCollapsed();
+                    }
                 } catch (ReflectiveOperationException | RuntimeException error) {
                     log(Log.WARN, TAG, "Unable to reset the grid page", error);
                 }
@@ -346,6 +355,12 @@ public final class ControlCentreModule extends XposedModule {
         } catch (ClassNotFoundException | NoSuchMethodException unavailable) {
             // Older pagers route through the view interceptors above.
         }
+    }
+
+    /** SystemUI rebuilt its QS materials (theme change): let the grid's native tiles take the new ones. */
+    void refreshTileMaterials() {
+        if (retiring) return;
+        for (PanelSession session : sessions.values()) session.refreshTileMaterials();
     }
 
     private void ensureSession(PanelSession.Api api, Object controller) {

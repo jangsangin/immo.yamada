@@ -91,6 +91,10 @@
     <string name="collage_pick_color_source">Добавьте исходное фото заново, чтобы вернуть цвет старым изображениям.</string>
     <string name="grid_wide_folders">Широкие плитки в папках</string>
     <string name="grid_wide_folders_help">При раскрытии плитки 2×1 располагаются в два столбца</string>
+    <string name="grid_shade_theme">Тема шторки</string>
+    <string name="grid_shade_theme_system">По умолчанию</string>
+    <string name="grid_shade_theme_dark">Тёмная</string>
+    <string name="grid_shade_theme_light">Светлая</string>
     <string name="grid_folder_tile_size">Размер плиток в папке</string>
     <string name="grid_folder_tile_size_help">Обычный размер плиток в открытой папке. В режиме правки потяните или коснитесь угловой ручки плитки в папке, чтобы задать только ей 1×1, 2×1, 2×2 или 4×1. Применяется при следующем открытии папки</string>
     <string name="grid_folder_tile_size_1x1">Компактные (1×1)</string>

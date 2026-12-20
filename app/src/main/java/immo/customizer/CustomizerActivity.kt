@@ -478,6 +478,7 @@ open class CustomizerActivity : WidgetActivity() {
                     var pageRail by rememberSaveable { mutableStateOf(PanelSettings.configuredPageRail(this@CustomizerActivity)) }
                     var railIcons by remember { mutableStateOf(PanelSettings.configuredRailIcons(this@CustomizerActivity)) }
                     var stockPageDots by rememberSaveable { mutableStateOf(PanelSettings.configuredStockPageDots(this@CustomizerActivity)) }
+                    var shadeTheme by rememberSaveable { mutableStateOf(PanelSettings.configuredShadeTheme(this@CustomizerActivity)) }
                     SettingsGroup(colors) {
                         SettingsToggle(
                             stringResource(R.string.enable_grid), stringResource(R.string.enable_grid_help), gridEnabled,
@@ -502,6 +503,27 @@ open class CustomizerActivity : WidgetActivity() {
                                     if (folderTileSize == next) {
                                         folderTileSize = PanelSettings.configuredFolderTileSize(applicationContext)
                                     }
+                                }
+                            },
+                        )
+                        SettingsDivider(colors)
+                        SettingsRow(
+                            colors,
+                            stringResource(R.string.grid_shade_theme),
+                            value = stringResource(
+                                when (shadeTheme) {
+                                    PanelSettings.ShadeTheme.SYSTEM -> R.string.grid_shade_theme_system
+                                    PanelSettings.ShadeTheme.DARK -> R.string.grid_shade_theme_dark
+                                    PanelSettings.ShadeTheme.LIGHT -> R.string.grid_shade_theme_light
+                                }
+                            ),
+                            onClick = {
+                                // Tapping cycles system, dark, light, like the folder tile size.
+                                val themes = PanelSettings.ShadeTheme.entries
+                                val next = themes[(shadeTheme.ordinal + 1) % themes.size]
+                                shadeTheme = next
+                                saveSetting({ PanelSettings.setShadeTheme(applicationContext, next) }) {
+                                    if (shadeTheme == next) shadeTheme = PanelSettings.configuredShadeTheme(applicationContext)
                                 }
                             },
                         )

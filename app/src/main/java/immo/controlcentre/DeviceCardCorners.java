@@ -42,7 +42,8 @@ final class DeviceCardCorners {
     private static final Map<View, DeviceCardCorners> OWNERS = new WeakHashMap<>();
     private static boolean working;
 
-    private record Clip(ViewOutlineProvider stock, ViewOutlineProvider custom, Drawable drawable, float radius) {}
+    private record Clip(ViewOutlineProvider stock, ViewOutlineProvider custom, Drawable drawable, float radius,
+                        int width, int height) {}
 
     private static final class Card {
         private View inner;
@@ -110,6 +111,7 @@ final class DeviceCardCorners {
 
     /** Called before every draw: the plug-in builds new cards and backgrounds when its state, size or theme changes. */
     void update(View root, float fraction) {
+        diagnose(root, fraction);
         // Unset and 100% are the stock capsule.
         if (root == null || fraction < 0 || fraction >= 1) {
             restore();
@@ -130,6 +132,47 @@ final class DeviceCardCorners {
         });
         for (View view : found) apply(view, cards.computeIfAbsent(view, ignored -> new Card()));
         traceCards();
+    }
+
+    private int diagTick;
+    private final Set<String> diagnosed = new java.util.HashSet<>();
+
+    /** Diagnostic: what shape each shown card really has (also with the corner setting off), once per change. */
+    private void diagnose(View root, float fraction) {
+        if (root == null || diagnosed.size() >= 40 || (diagTick++ % 10) != 0) return;
+        List<View> found = new ArrayList<>(3);
+        find(root, found);
+        for (View card : found) {
+            if (card.getWidth() <= 0) continue;
+            try {
+                View inner = innerOf(card);
+                Drawable background = inner == null ? null : inner.getBackground();
+                Drawable blur = (Drawable) call(card, "getBlurDrawable");
+                String path = "none";
+                if (blur != null && call(blur, "getPathProvider") instanceof Object provider) {
+                    path = provider.getClass().getSimpleName() + " r=" + call(provider, "getCornerRadius", blur)
+                            + " w=" + call(provider, "getCornerWeight", blur);
+                }
+                ViewOutlineProvider outer = card.getOutlineProvider(), in = inner == null ? null : inner.getOutlineProvider();
+                String text = "My Devices shape: " + card.getClass().getSimpleName() + " " + card.getWidth() + "x"
+                        + card.getHeight() + " fraction=" + fraction + " bg="
+                        + (background == null ? null : background.getClass().getSimpleName())
+                        + " blur=" + (blur == null ? null : blur.getClass().getSimpleName())
+                        + (blur != null && blur == background ? "(is bg)" : "") + " path=" + path
+                        + " cardOutline=" + (outer == null ? null : outer.getClass().getName())
+                        + " cardClip=" + card.getClipToOutline() + " innerOutline="
+                        + (in == null ? null : in.getClass().getName())
+                        + " innerClip=" + (inner != null && inner.getClipToOutline());
+                if (diagnosed.add(text)) {
+                    ControlCentreModule.moduleLog(Log.INFO, ControlCentreModule.TAG, text, null);
+                }
+            } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                String text = "My Devices shape: " + card.getClass().getSimpleName() + " unavailable: " + unavailable;
+                if (diagnosed.add(text)) {
+                    ControlCentreModule.moduleLog(Log.INFO, ControlCentreModule.TAG, text, null);
+                }
+            }
+        }
     }
 
     private void apply(View view, Card card) {
@@ -195,6 +238,14 @@ final class DeviceCardCorners {
         Object path = call(drawable, "getPathProvider");
         float current = path == null ? -1 : ((Number) call(path, "getCornerRadius", drawable)).floatValue();
         boolean same = Math.abs(current - radius) < .1f;
+        // The stock card can come back with the same radius but the circular corner (weight 1) after a size change.
+        if (same && path != null) {
+            try {
+                same = Math.abs(((Number) call(path, "getCornerWeight", drawable)).floatValue() - SMOOTH_WEIGHT) < .01f;
+            } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                // No weight to compare: the radius decides, as before.
+            }
+        }
         int width = drawable.getBounds().width(), height = drawable.getBounds().height();
         if (same && card.painted == drawable && Math.abs(card.radius - radius) < .1f
                 && card.width == width && card.height == height) return;
@@ -211,8 +262,18 @@ final class DeviceCardCorners {
     private static Clip clip(View view, Clip previous, Drawable drawable, float radius) {
         if (!view.getClipToOutline()) return previous;
         boolean owned = previous != null && view.getOutlineProvider() == previous.custom();
-        if (owned && previous.drawable() == drawable && Math.abs(previous.radius() - radius) < .1f) return previous;
+        if (owned && previous.drawable() == drawable && Math.abs(previous.radius() - radius) < .1f) {
+            if (previous.width() == view.getWidth() && previous.height() == view.getHeight()) return previous;
+            // Same radius, new size (2x1 <-> 4x1: the radius follows the height only). A RenderNode keeps the outline
+            // it built at the old size until told otherwise, so the old wider path was cut square at the new edge.
+            view.invalidateOutline();
+            return new Clip(previous.stock(), previous.custom(), drawable, radius, view.getWidth(), view.getHeight());
+        }
         ViewOutlineProvider stock = owned ? previous.stock() : view.getOutlineProvider();
+        // Without a blur drawable the card is clipped by this outline alone. A plain setRoundRect is a circular arc,
+        // flatter-looking than the stock card's smooth corner (weight 3): the 2x1 card's right end looked "made up"
+        // next to the 4x1 card's. Use the stock provider, as the QS tile hook does.
+        ViewOutlineProvider smooth = smoothOutline(view, radius);
         ViewOutlineProvider custom = new ViewOutlineProvider() {
             @Override public void getOutline(View target, Outline outline) {
                 try {
@@ -223,11 +284,26 @@ final class DeviceCardCorners {
                 } catch (ReflectiveOperationException | RuntimeException unavailable) {
                     // A plain rounded rectangle still has the requested corner.
                 }
+                if (smooth != null) {
+                    smooth.getOutline(target, outline);
+                    if (!outline.isEmpty()) return;
+                }
                 outline.setRoundRect(0, 0, target.getWidth(), target.getHeight(), radius);
             }
         };
         view.setOutlineProvider(custom);
-        return new Clip(stock, custom, drawable, radius);
+        view.invalidateOutline();
+        return new Clip(stock, custom, drawable, radius, view.getWidth(), view.getHeight());
+    }
+
+    private static ViewOutlineProvider smoothOutline(View view, float radius) {
+        try {
+            Class<?> type = view.getClass().getClassLoader()
+                    .loadClass("com.oplusos.systemui.common.outline.RoundRectOutlineProvider");
+            return (ViewOutlineProvider) type.getConstructor(float.class, Float.class).newInstance(radius, SMOOTH_WEIGHT);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
     }
 
     private static void unclip(View view, Card card) {
@@ -245,6 +321,12 @@ final class DeviceCardCorners {
     static int columns(View card) {
         String name = card.getClass().getSimpleName();
         return name.startsWith("Square") ? 1 : name.startsWith("Rectangle") ? 2 : 4;
+    }
+
+    /** The card that says "내 기기 / 탭하여 추가": the 2x1 or the 4x1 entrance, as opposed to a device card. */
+    static boolean isEntrance(View card) {
+        String name = card.getClass().getSimpleName();
+        return name.equals("RectangleEntranceCardView") || name.equals("NoDeviceEntranceCardView");
     }
 
     static void find(View view, List<View> found) {

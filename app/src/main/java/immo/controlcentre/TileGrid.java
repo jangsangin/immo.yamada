@@ -444,7 +444,7 @@ final class TileGrid extends ViewGroup {
         for (TileView view : tiles.values()) {
             if (!enabled) view.cancelMotion();
             view.updateAccessibility();
-            view.grip.setVisibility(enabled && view.source.resizeSizes().size() > 1 ? VISIBLE : INVISIBLE);
+            view.grip.setVisibility(gripVisibility(view));
             view.removeHandle.setVisibility(enabled && view.source.removable() ? VISIBLE : GONE);
             view.material.invalidate();
             view.caption.invalidate();
@@ -485,6 +485,18 @@ final class TileGrid extends ViewGroup {
     int pageCount() { return pageCount; }
 
     /** Bounds of the tiles on {@code page} in grid coordinates, or false when the page has none. */
+    /**
+     * The area a page covers with every cell filled (4x8 in portrait, 6x4 in landscape), whatever tiles it holds.
+     * The panels shrink around this box, so a panel with few or off-centre tiles shrinks like a full one.
+     */
+    boolean fullPageBounds(int page, RectF out) {
+        if (unit <= 0) return pageContentBounds(page, out);
+        int left = pageOffset(page) + gridLeft;
+        int top = getPaddingTop();
+        out.set(left, top, left + spanPixels(layout.columns), top + spanPixels(layout.rowsPerPage));
+        return true;
+    }
+
     boolean pageContentBounds(int page, RectF out) {
         boolean any = false;
         for (TileView view : views) {
@@ -534,6 +546,22 @@ final class TileGrid extends ViewGroup {
         requestLayout();
     }
 
+    /** SystemUI rebuilt its QS materials (control centre theme change): take them into the native tile views. */
+    void refreshTileMaterials() {
+        for (TileView view : tiles.values()) {
+            if (view.source instanceof NativeTile tile) {
+                for (View renderer : view.renderers) tile.refreshMaterial(renderer);
+            } else if (view.source instanceof NativeWidgets.Media media) {
+                media.refreshMaterial(view.nativeView);
+            } else if (view.source instanceof NativeWidgets.Slider slider) {
+                slider.refreshMaterial(view.nativeView);
+            } else if (view.source instanceof NativeWidgets.SliderCard sliders) {
+                sliders.refreshMaterial(view.nativeView);
+            }
+            if (view.nativeView instanceof FolderPreview preview) preview.refreshCompactMaterials();
+        }
+    }
+
     void setAppearance(PanelSettings.Appearance next) {
         if (appearance.equals(next)) return;
         appearance = next;
@@ -558,9 +586,22 @@ final class TileGrid extends ViewGroup {
     void refreshPluginHosts(boolean mounted, boolean stockEditing, boolean onScreen) {
         for (TileView view : views) {
             if (view.source instanceof NativePluginTile plugin) {
+                plugin.onCardMounted(view.nativeView, () -> view.grip.setVisibility(gripVisibility(view)));
                 plugin.refresh(view.nativeView, mounted, stockEditing, onScreen);
+                view.grip.setVisibility(gripVisibility(view));
             }
         }
+    }
+
+    /**
+     * The resize grip shows in edit mode on resizable tiles. A stock plug-in card (My Devices) only gets it once
+     * the stock card is in the tile: it was drawn on an empty tile right after adding My Devices.
+     */
+    private int gripVisibility(TileView view) {
+        if (!editing || view.source.resizeSizes().size() <= 1) return INVISIBLE;
+        // My Devices has no resize grip anywhere: its size (2x1 or 4x1) is the one picked in the catalog, as stock.
+        if (view.source instanceof NativePluginTile) return INVISIBLE;
+        return VISIBLE;
     }
 
     private float configuredRadius(TileLayout.Span span, int width, int height) {
@@ -595,6 +636,9 @@ final class TileGrid extends ViewGroup {
         icon.setScaleX(scale);
         icon.setScaleY(scale);
     }
+
+    /** The grid's width in pixels once measured (0 before). */
+    int contentWidth() { return unit > 1 ? spanPixels(layout.columns) : 0; }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec);
@@ -932,7 +976,8 @@ final class TileGrid extends ViewGroup {
                 resizeChoices.put(size, layout);
                 stops.add(new float[]{width, height});
             }
-            if (springApi != null) {
+            // My Devices has two fixed sizes and swaps its stock card on release: nothing springs while dragging.
+            if (springApi != null && !(view.source instanceof NativePluginTile)) {
                 spring = springApi.begin(resizeStart.width(), resizeStart.height(), stops, resizeOvertravel,
                         (w, h) -> drawResizeFrame(view, w, h), () -> post(finishResize), event);
             }
@@ -980,8 +1025,11 @@ final class TileGrid extends ViewGroup {
                 resizeMoved |= dragged;
                 updateSizeTarget(view, dx, dy);
                 float travelX, travelY;
-                if (view.source instanceof NativePluginTile && minWidth < maxWidth) {
-                    travelX = resistedSize(resizeStart.width() + dx, minWidth, maxWidth) - resizeStart.width();
+                if (view.source instanceof NativePluginTile) {
+                    // Like the stock editor, My Devices is only ever 2x1 or 4x1: the tile keeps its size under the
+                    // finger (a tick marks the other size) and the stock card swaps to it on release. Following the
+                    // finger stretched the card between the two sizes, with a clip and rim of our own.
+                    travelX = 0;
                     travelY = 0;
                 } else {
                     travelX = resistedTravel(dx, resizeStart.width(), resizePixels(view, snap, snap.columns()));
@@ -1118,16 +1166,13 @@ final class TileGrid extends ViewGroup {
         float targetHeight = resizePixels(view, snap, snap.rows());
         boolean vacated = (targetWidth >= resizeStart.width() || width <= targetWidth + gap / 2f)
                 && (targetHeight >= resizeStart.height() || height <= targetHeight + gap / 2f);
-        setPreview(vacated ? resizeTargetLayout : null);
+        setPreview(vacated && !(view.source instanceof NativePluginTile) ? resizeTargetLayout : null);
         float widthProgress = (width - unit) / pitch();
         float heightProgress = (height - unit) / pitch();
         float widthPhase = widthProgress <= 1 ? widthProgress : (widthProgress - 1) / 2;
         float blur = Math.max(transitionPeak(widthPhase), transitionPeak(heightProgress));
         if (view.source instanceof NativeWidgets.Slider && view.nativeView != null) {
             view.source.resizeView(view.nativeView, snap);
-        }
-        if (minWidth < maxWidth && view.source instanceof NativePluginTile plugin) {
-            plugin.previewResize(view.nativeView, width, minWidth, maxWidth, view.cell.span());
         }
         view.blendResize(widthProgress, heightProgress, Math.round(blur * (dragBlur.length - 1)));
         moveFrame.set(resizeStart.left, resizeStart.top, resizeStart.left + width, resizeStart.top + height);
@@ -2556,6 +2601,13 @@ final class TileGrid extends ViewGroup {
         private float creationProgress = 1;
 
         private record Thumbnail(NativeTile tile, View view) {}
+
+        void refreshCompactMaterials() {
+            for (Thumbnail thumbnail : thumbnails.values()) {
+                thumbnail.tile().refreshMaterial(thumbnail.view());
+            }
+        }
+        // Exactly four members fill the preview as an even 2x2 instead of three tiles and one mini tile.
         private boolean fourFullTiles;
 
         FolderPreview(String id) {
@@ -3367,6 +3419,18 @@ final class TileGrid extends ViewGroup {
 
         boolean hasMediaPanel() { return mediaPage != null; }
 
+        private int mediaWidth, mediaRight;
+
+        /** Landscape: the media player is {@code width} wide, {@code right} from the panel's right edge (0 width = whole panel). */
+        void setMediaWidth(int width, int right) {
+            int newWidth = Math.max(0, width);
+            int newRight = newWidth > 0 ? Math.max(0, right) : 0;
+            if (newWidth == mediaWidth && newRight == mediaRight) return;
+            mediaWidth = newWidth;
+            mediaRight = newRight;
+            if (mediaPage != null) requestLayout();
+        }
+
         /** Adds an independent extra panel after the others. */
         void addPanelView(View panel) {
             panelViews.add(panel);
@@ -3694,7 +3758,7 @@ final class TileGrid extends ViewGroup {
             if (view instanceof RailPanel railPanel) return railPanel.contentBounds(out);
             if (view instanceof RailMediaPanel media) return media.contentBounds(out);
             if (view != null) return false;
-            if (!grid().pageContentBounds(gridPage, out)) return false;
+            if (!grid().fullPageBounds(gridPage, out)) return false;
             out.offset(-grid().pageOffset(gridPage), 0);
             return true;
         }
@@ -3760,7 +3824,10 @@ final class TileGrid extends ViewGroup {
             grid().measure(MeasureSpec.makeMeasureSpec(getMeasuredWidth(), MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(getMeasuredHeight(), MeasureSpec.EXACTLY));
             for (int i = 1; i < getChildCount(); i++) {
-                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(getMeasuredWidth(), MeasureSpec.EXACTLY),
+                View child = getChildAt(i);
+                int childWidth = child == mediaPage && mediaWidth > 0
+                        ? Math.min(mediaWidth, getMeasuredWidth()) : getMeasuredWidth();
+                child.measure(MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(viewportHeight(), MeasureSpec.EXACTLY));
             }
         }
@@ -3770,7 +3837,10 @@ final class TileGrid extends ViewGroup {
             grid.layout(0, 0, grid.getMeasuredWidth(), grid.getMeasuredHeight());
             for (int i = 1; i < getChildCount(); i++) {
                 View panel = getChildAt(i);
-                panel.layout(0, 0, panel.getMeasuredWidth(), panel.getMeasuredHeight());
+                // Landscape media page: as wide as asked, centred like the other rail panels.
+                int panelLeft = panel == mediaPage && mediaWidth > 0
+                        ? Math.max(0, (getMeasuredWidth() - panel.getMeasuredWidth()) / 2) : 0;
+                panel.layout(panelLeft, 0, panelLeft + panel.getMeasuredWidth(), panel.getMeasuredHeight());
                 panel.setTranslationX(getScrollX());
             }
             if (panelViewAfterLayout != null) {
@@ -4148,6 +4218,9 @@ final class TileGrid extends ViewGroup {
         void setViewportHeight(int height) {
             if (viewportHeight == height) return;
             viewportHeight = height;
+            // The media panel sizes its player from the viewport: one measured before the viewport was known (after a
+            // rotation) kept that taller size until something else touched it.
+            if (mediaPage != null) mediaPage.requestLayout();
             requestLayout();
         }
 
@@ -4345,7 +4418,9 @@ final class TileGrid extends ViewGroup {
             verticalContent.addView(tileNameHost, new FrameLayout.LayoutParams(-1, tileNameLineHeight, Gravity.BOTTOM));
             if (source instanceof NativeTile nativeTile) tileName.setText(nativeTile.currentLabel());
             grip = new ResizeGrip(getContext());
-            grip.setVisibility(editing && source.resizeSizes().size() > 1 ? VISIBLE : INVISIBLE);
+            // A stock plug-in card shows its grip once the stock card is mounted (refreshPluginHosts).
+            grip.setVisibility(editing && source.resizeSizes().size() > 1 && !(source instanceof NativePluginTile)
+                    ? VISIBLE : INVISIBLE);
             FrameLayout.LayoutParams gripParams = new FrameLayout.LayoutParams(dp(30), dp(30),
                     Gravity.BOTTOM | Gravity.RIGHT);
             verticalContent.addView(grip, gripParams);
