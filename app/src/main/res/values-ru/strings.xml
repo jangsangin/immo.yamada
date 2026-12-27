@@ -105,6 +105,8 @@
     <string name="grid_folder_tile_size_2x1">Широкие (2×1)</string>
     <string name="grid_folder_tile_size_2x2">Большие (2×2)</string>
     <string name="grid_folder_tile_size_4x1">Во всю ширину (4×1)</string>
+    <string name="grid_stock_tile_size">Стоковый размер плиток</string>
+    <string name="grid_stock_tile_size_help">В портретном режиме размер плиток и отступы как в стоковом Центре управления. На странице семь рядов вместо восьми, остальные переходят на следующую. Применяется сразу</string>
     <string name="grid_white_wide_tiles">Белые активные плитки</string>
     <string name="grid_white_wide_tiles_help">Заполнять белым всю плитку 2×1, когда она включена</string>
     <string name="shortcut_logo_only">Только логотип приложения</string>

@@ -69,6 +69,8 @@ public final class PanelSettings {
     static final String PAGE_RAIL_ICONS = "page_rail_icons";
     /** SystemUI's own page dots (OplusQSPageIndicator) under the tiles, with the rail too; absent means off. */
     static final String STOCK_PAGE_DOTS = "stock_page_dots";
+    /** Portrait tiles and spacing in the stock control centre's size (seven rows a page); absent means off. */
+    static final String STOCK_TILE_SIZE = "stock_tile_size";
     /** Rail marks, in the order the settings screen offers them. */
     public static final List<String> RAIL_ICONS = List.of("heart", "music", "signal", "star", "home", "dot");
     /** Panels whose rail mark can be chosen: the main panel and the four extra panels. */
@@ -293,6 +295,16 @@ public final class PanelSettings {
         return true;
     }
 
+    public static boolean configuredStockTileSize(Context context) {
+        return local(context).getBoolean(STOCK_TILE_SIZE, false);
+    }
+
+    public static boolean setStockTileSize(Context context, boolean enabled) {
+        if (!local(context).edit().putBoolean(STOCK_TILE_SIZE, enabled).commit()) return false;
+        publishLater(context, false);
+        return true;
+    }
+
     public static List<String> configuredRailIcons(Context context) {
         return readRailIcons(local(context));
     }
@@ -378,6 +390,7 @@ public final class PanelSettings {
             boolean whiteWideTiles = configuredWhiteWideTiles(context);
             boolean pageRail = configuredPageRail(context);
             boolean stockPageDots = configuredStockPageDots(context);
+            boolean stockTileSize = configuredStockTileSize(context);
             boolean lockScreenActions = configuredLockScreenActions(context);
             String railIcons = formatRailIcons(configuredRailIcons(context));
             String appearance = local(context).getString(APPEARANCE, "");
@@ -393,6 +406,7 @@ public final class PanelSettings {
                     || preferences.getBoolean(PAGE_RAIL, false) != pageRail
                     || preferences.getBoolean(LOCK_SCREEN_ACTIONS, DEFAULT_LOCK_SCREEN_ACTIONS) != lockScreenActions
                     || preferences.getBoolean(STOCK_PAGE_DOTS, false) != stockPageDots
+                    || preferences.getBoolean(STOCK_TILE_SIZE, false) != stockTileSize
                     || !railIcons.equals(preferences.getString(PAGE_RAIL_ICONS, ""))) {
                 if (!preferences.edit().putBoolean(ENABLED, enabled)
                         .putBoolean(MODULE_ENABLED, moduleEnabled).putInt(CASCADE, cascade)
@@ -400,6 +414,7 @@ public final class PanelSettings {
                         .putString(FOLDER_TILE_SIZE, folderTileSize)
                         .putBoolean(WHITE_WIDE_TILES, whiteWideTiles).putBoolean(PAGE_RAIL, pageRail)
                         .putBoolean(STOCK_PAGE_DOTS, stockPageDots)
+                        .putBoolean(STOCK_TILE_SIZE, stockTileSize)
                         .putBoolean(LOCK_SCREEN_ACTIONS, lockScreenActions)
                         .putString(PAGE_RAIL_ICONS, railIcons).putString(SHADE_THEME, shadeTheme.settingValue()).commit()) {
                     Log.w(ControlCentreModule.TAG, "Unable to publish grid settings to LSPosed");

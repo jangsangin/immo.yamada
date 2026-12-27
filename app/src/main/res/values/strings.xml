@@ -104,6 +104,8 @@
     <string name="grid_folder_tile_size_2x1">Wide (2×1)</string>
     <string name="grid_folder_tile_size_2x2">Large (2×2)</string>
     <string name="grid_folder_tile_size_4x1">Full width (4×1)</string>
+    <string name="grid_stock_tile_size">Stock tile size</string>
+    <string name="grid_stock_tile_size_help">Portrait tiles and spacing match the stock Control Centre. Seven rows fit on a page instead of eight; the rest move to the next page. Applies right away</string>
     <string name="grid_white_wide_tiles">White active tiles</string>
     <string name="grid_white_wide_tiles_help">Fill the entire 2×1 tile when it\'s on</string>
     <string name="shortcut_logo_only">App logo only</string>

@@ -93,6 +93,8 @@
     <string name="collage_pick_color_source">重新添加原始照片，即可恢复旧图片的色彩。</string>
     <string name="grid_wide_folders">文件夹中的宽磁贴</string>
     <string name="grid_wide_folders_help">打开文件夹时，将 2×1 磁贴分成两列显示</string>
+    <string name="grid_stock_tile_size">原生磁贴大小</string>
+    <string name="grid_stock_tile_size_help">竖屏下磁贴大小和间距与原生控制中心一致。每页由八行变为七行，其余移至下一页。立即生效</string>
     <string name="grid_white_wide_tiles">启用的磁贴显示为白色</string>
     <string name="grid_white_wide_tiles_help">启用 2×1 磁贴时，整个磁贴填充白色</string>
     <string name="shortcut_logo_only">仅显示应用图标</string>
