@@ -516,6 +516,7 @@ open class CustomizerActivity : WidgetActivity() {
                     var railIconsExpanded by rememberSaveable { mutableStateOf(false) }
                     var railIcons by remember { mutableStateOf(PanelSettings.configuredRailIcons(this@CustomizerActivity)) }
                     var stockPageDots by rememberSaveable { mutableStateOf(PanelSettings.configuredStockPageDots(this@CustomizerActivity)) }
+                    var stockTileSize by rememberSaveable { mutableStateOf(PanelSettings.configuredStockTileSize(this@CustomizerActivity)) }
                     var shadeTheme by rememberSaveable { mutableStateOf(PanelSettings.configuredShadeTheme(this@CustomizerActivity)) }
                     SettingsGroup(colors) {
                         SettingsToggle(
@@ -526,6 +527,14 @@ open class CustomizerActivity : WidgetActivity() {
                         SettingsRow(colors, stringResource(R.string.grid_appearance),
                             stringResource(R.string.grid_appearance_help), icon = SettingsIcon.APPEARANCE,
                             modifier = anchor(Page.GRID_APPEARANCE), onClick = { openPage(Page.GRID_APPEARANCE) })
+                        SettingsDivider(colors)
+                        SettingsToggle(stringResource(R.string.grid_stock_tile_size),
+                            stringResource(R.string.grid_stock_tile_size_help), stockTileSize) { checked ->
+                            stockTileSize = checked
+                            saveSetting({ PanelSettings.setStockTileSize(applicationContext, checked) }) {
+                                if (stockTileSize == checked) stockTileSize = PanelSettings.configuredStockTileSize(applicationContext)
+                            }
+                        }
                         SettingsDivider(colors)
                         SettingsRow(
                             colors,
