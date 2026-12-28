@@ -333,6 +333,7 @@ final class NativeWidgets {
             } catch (ReflectiveOperationException | LinkageError unavailable) {
                 Log.w(ControlCentreModule.TAG, "Brightness mirror adapter unavailable", unavailable);
             }
+            installMirrorPressFix(module, hooks, loader);
             Method draw = optionalMethod(sliderSeekBar.getReturnType(), "onDraw", Canvas.class);
             if (draw != null) {
                 hooks.add(module.hook(draw).intercept(chain -> {
@@ -371,6 +372,45 @@ final class NativeWidgets {
                 Log.w(ControlCentreModule.TAG, "Horizontal slider detail adapter unavailable", unavailable);
             }
         }
+
+        /**
+         * While brightness is dragged SystemUI hides the panel and shows a copy of the slider (the mirror) over the
+         * slider's place. It takes the press shrink out of that place only when the slider view itself is scaled; our
+         * press scales the tile around it, so the full-size copy landed on the shrunken tile's top left corner, a few
+         * pixels low and to the right (리노 12-28). This moves the copy back to where the slider rests.
+         */
+        private void installMirrorPressFix(ControlCentreModule module, List<HookHandle> hooks, ClassLoader loader) {
+            try {
+                Class<?> mirror = loader.loadClass(
+                        "com.oplus.systemui.statusbar.policy.OplusQsBrightnessSliderMirrorController");
+                Method place = mirror.getDeclaredMethod("setMirrorTranslationAndSize");
+                Method origin = mirror.getMethod("getOriginView");
+                Field container = inheritedField(mirror, "mBrightnessMirror");
+                hooks.add(module.hook(place).intercept(chain -> {
+                    Object result = chain.proceed();
+                    if (container.get(chain.getThisObject()) instanceof View root
+                            && origin.invoke(chain.getThisObject()) instanceof View slider) {
+                        float[] shift = TileGrid.pressShift(slider);
+                        if (shift != null) {
+                            root.setTranslationX(root.getTranslationX() - shift[0]);
+                            root.setTranslationY(root.getTranslationY() - shift[1]);
+                            if (!mirrorShiftLogged) {
+                                mirrorShiftLogged = true;
+                                ControlCentreModule.moduleLog(Log.INFO, ControlCentreModule.TAG,
+                                        "Brightness mirror: took the press shrink out of its place, "
+                                                + Math.round(shift[0]) + "," + Math.round(shift[1]) + " px", null);
+                            }
+                        }
+                    }
+                    return result;
+                }));
+            } catch (ReflectiveOperationException | LinkageError unavailable) {
+                ControlCentreModule.moduleLog(Log.WARN, ControlCentreModule.TAG,
+                        "Brightness mirror: press shrink fix unavailable", unavailable);
+            }
+        }
+
+        private boolean mirrorShiftLogged;
 
         private static Field inheritedField(Class<?> type, String name) throws NoSuchFieldException {
             for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
@@ -759,107 +799,6 @@ final class NativeWidgets {
                 else if (holder != null) api.setListening.invoke(holder, listening);
             } catch (ReflectiveOperationException error) {
                 Log.w(ControlCentreModule.TAG, "Unable to change native slider listening", error);
-            }
-        }
-    }
-
-    /**
-     * The brightness and volume sliders as one 2x2 card, like the stock "밝기 및 볼륨" card: on an extra rail panel
-     * they are added, moved and removed together. The main panel keeps them as two tiles of their own.
-     */
-    static final class SliderCard implements TileSource {
-        private final Slider brightness, volume;
-        private final Context context;
-        private final int gap;
-
-        SliderCard(Api api, Context context, Object model, SliderPair pair) {
-            this.context = context;
-            brightness = new Slider(api, context, model, true, pair).removableCard();
-            volume = new Slider(api, context, model, false, pair).removableCard();
-            gap = Math.round(12 * context.getResources().getDisplayMetrics().density);
-        }
-
-        @Override public String id() { return SystemControls.SLIDER_SPEC; }
-        @Override public TileLayout.Span defaultSize() { return TileLayout.Span.LARGE; }
-        @Override public TileLayout.Span allowedSize(TileLayout.Span proposed) { return TileLayout.Span.LARGE; }
-        @Override public List<TileLayout.Span> resizeSizes() { return List.of(TileLayout.Span.LARGE); }
-        @Override public boolean removable() { return true; }
-        @Override public boolean nativeTouch(TileLayout.Span span) { return true; }
-        @Override public boolean nativeTouchOnKeyguard() { return true; }
-
-        @Override public View createView(TileLayout.Span span) {
-            View bright = brightness.createView(TileLayout.Span.TALL);
-            if (bright == null) return null;
-            View sound = volume.createView(TileLayout.Span.TALL);
-            if (sound == null) {
-                brightness.releaseView(bright);
-                return null;
-            }
-            return new Pair(bright, sound, gap);
-        }
-
-        @Override public void start(Consumer<State> observer) {
-            brightness.start(state -> { });
-            volume.start(state -> { });
-            String label = NativeTile.localized(context, "Brightness and volume", "Яркость и громкость",
-                    "亮度和音量", "밝기 및 볼륨");
-            observer.accept(new State(label, "", null, "☀︎", 0xff434b55, 1, false, false));
-        }
-
-        @Override public void stop() {
-            brightness.stop();
-            volume.stop();
-        }
-
-        @Override public void releaseView(View view) {
-            if (!(view instanceof Pair pair)) return;
-            pair.removeAllViews();
-            brightness.releaseView(pair.first);
-            volume.releaseView(pair.second);
-        }
-
-        void setRadius(View view, float radius, boolean squircle) {
-            if (!(view instanceof Pair pair)) return;
-            brightness.setRadius(pair.first, radius, squircle);
-            volume.setRadius(pair.second, radius, squircle);
-        }
-
-        void refreshMaterial(View view) {
-            if (!(view instanceof Pair pair)) return;
-            brightness.refreshMaterial(pair.first);
-            volume.refreshMaterial(pair.second);
-        }
-
-        /** The two slider frames side by side, with the grid's gap between them. */
-        private static final class Pair extends ViewGroup {
-            final View first, second;
-            private final int gap;
-
-            Pair(View first, View second, int gap) {
-                super(first.getContext());
-                this.first = first;
-                this.second = second;
-                this.gap = gap;
-                setClipChildren(false);
-                setClipToPadding(false);
-                addView(first);
-                addView(second);
-            }
-
-            @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                int width = MeasureSpec.getSize(widthSpec), height = MeasureSpec.getSize(heightSpec);
-                int half = Math.max(0, (width - gap) / 2);
-                int exact = MeasureSpec.EXACTLY;
-                first.measure(MeasureSpec.makeMeasureSpec(half, exact), MeasureSpec.makeMeasureSpec(height, exact));
-                second.measure(MeasureSpec.makeMeasureSpec(half, exact), MeasureSpec.makeMeasureSpec(height, exact));
-                setMeasuredDimension(width, height);
-            }
-
-            @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-                int width = right - left, height = bottom - top;
-                int half = Math.max(0, (width - gap) / 2);
-                first.layout(0, 0, half, height);
-                second.layout(width - half, 0, width, height);
             }
         }
     }

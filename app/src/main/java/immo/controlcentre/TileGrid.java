@@ -190,6 +190,24 @@ final class TileGrid extends ViewGroup {
         ControlCentreModule.moduleLog(priority, ControlCentreModule.TAG, message, error);
     }
 
+    /**
+     * How far the press shrink of the grid tile around {@code inner} moves inner's top left corner from its resting
+     * place, as {x, y} px, or null when inner is in no grid tile or its tile is not shrunk.
+     */
+    static float[] pressShift(View inner) {
+        for (android.view.ViewParent parent = inner.getParent(); parent instanceof View view; parent = view.getParent()) {
+            if (!(view instanceof TileView tile)) continue;
+            View scaled = tile.material;
+            float scaleX = scaled.getScaleX(), scaleY = scaled.getScaleY();
+            if (scaleX == 1 && scaleY == 1) return null;
+            android.graphics.Rect corner = new android.graphics.Rect();
+            tile.material.offsetDescendantRectToMyCoords(inner, corner);
+            return new float[]{(scaled.getPivotX() - corner.left) * (1 - scaleX),
+                    (scaled.getPivotY() - corner.top) * (1 - scaleY)};
+        }
+        return null;
+    }
+
     /** A new stock QsTilePressFeedback (a View.OnTouchListener) scaling {@code target}, or null. */
     private View.OnTouchListener stockPress(View target) {
         if (!stockPressTried) {
@@ -423,8 +441,7 @@ final class TileGrid extends ViewGroup {
             TileView view = views.get(i);
             sizes.add(savedSize(view.source));
             positions.add(preferences.position(view.source.id()));
-            if (view.source instanceof NativeWidgets.Media || view.source instanceof NativeWidgets.Slider
-                    || view.source instanceof NativeWidgets.SliderCard) {
+            if (view.source instanceof NativeWidgets.Media || view.source instanceof NativeWidgets.Slider) {
                 controls.add(i);
             }
         }
@@ -596,8 +613,6 @@ final class TileGrid extends ViewGroup {
                 media.refreshMaterial(view.nativeView);
             } else if (view.source instanceof NativeWidgets.Slider slider) {
                 slider.refreshMaterial(view.nativeView);
-            } else if (view.source instanceof NativeWidgets.SliderCard sliders) {
-                sliders.refreshMaterial(view.nativeView);
             }
             if (view.nativeView instanceof FolderPreview preview) preview.refreshCompactMaterials();
         }
@@ -4127,7 +4142,7 @@ final class TileGrid extends ViewGroup {
                 TileView tile = grid().at(event.getX() + getScrollX(), event.getY());
                 draggableControl = !grid.editing && tile != null
                         && !grid.keyguardBlocks(tile.source)
-                        && (tile.source instanceof NativeWidgets.Slider || tile.source instanceof NativeWidgets.SliderCard
+                        && (tile.source instanceof NativeWidgets.Slider
                         || tile.source instanceof NativeWidgets.Media && tile.cell.span().rows() > 1);
                 endRingerSlide();
                 if (!grid.editing && tile != null && tile.nativeView != null
@@ -5184,8 +5199,6 @@ final class TileGrid extends ViewGroup {
                 }
             } else if (source instanceof NativeWidgets.Media media && nativeView != null) {
                 corner = media.cornerRadius(nativeView, requested, corner);
-            } else if (source instanceof NativeWidgets.SliderCard card && nativeView != null) {
-                card.setRadius(nativeView, requested, false);
             } else if (source instanceof NativeWidgets.Slider slider && nativeView != null) {
                 float fraction = appearance.radiusFraction(current);
                 slider.setRadius(nativeView, requested, current.equals(TileLayout.Span.TALL)
