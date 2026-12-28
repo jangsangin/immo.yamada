@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Path
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -77,14 +78,34 @@ internal class ColorOsWidgetBackgrounds(
         }
     }
 
-    fun colorModeMethod(): Method {
+    /** The methods that recolour a card, and the position of the colour id among their arguments. */
+    fun colorModeMethods(): Pair<List<Method>, Int> {
         val integer = Int::class.javaPrimitiveType!!
         val boolean = Boolean::class.javaPrimitiveType!!
-        return Class.forName(
-            "com.oplus.keyguard.style.widgets.container.controller.UxColorMasterController", false, pluginLoader,
-        ).getDeclaredMethod(
-            "updateUxColorMasterMode", integer, integer, boolean, integer, Bitmap::class.java, boolean, integer,
-        )
+        val bitmap = Bitmap::class.java
+        val bundle = Bundle::class.java
+        val controller = runCatching {
+            Class.forName(
+                "com.oplus.keyguard.style.widgets.container.controller.UxColorMasterController", false, pluginLoader,
+            )
+        }.getOrNull()
+        if (controller != null) {
+            return listOf(
+                controller.getDeclaredMethod(
+                    "updateUxColorMasterMode", integer, integer, boolean, integer, bitmap, boolean, integer,
+                ),
+            ) to 6
+        }
+        // Plugin 17.00.070 inlines that method, leaving its calls to the card client.
+        return listOf(
+            cardClient.getMethod("updateToMaterialMode", integer, boolean, bundle),
+            cardClient.getMethod("updateToNormalMode", integer, boolean, bundle),
+            cardClient.getMethod("updateToInverseColorMode", integer, boolean, bundle),
+            cardClient.getMethod("updateToSingleColorMode", integer, bitmap, boolean, bundle),
+            cardClient.getMethod(
+                "updateToSingleColorModeWithSeedColor", integer, integer, boolean, String::class.java, bundle,
+            ),
+        ) to 0
     }
 
     fun createLogo(view: View, outline: Path): ActiveLogoMaterial.Surface? {
