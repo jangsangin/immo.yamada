@@ -29,6 +29,10 @@ final class RailPanel extends FrameLayout {
     private final TileGrid grid;
 
     void refreshTileMaterials() { grid.refreshTileMaterials(); }
+
+    /** This panel's own view of a tile, for the stock detail window to grow from and shrink to. */
+    View dialogAnchor(String spec, boolean opening) { return grid.dialogAnchor(spec, opening); }
+
     private final TileGrid.Pager pager;
     private final TextView addTiles, emptyHint;
     private final Consumer<List<String>> save;

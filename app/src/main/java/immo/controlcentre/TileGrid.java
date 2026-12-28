@@ -537,6 +537,19 @@ final class TileGrid extends ViewGroup {
     }
 
 
+    /**
+     * The touch to hand to a stock tile: a finger lifted after a long press ends as a cancel, not as a tap. The stock
+     * long press reports "not handled" when it comes within 600 ms of the last detail window, and a tile without a
+     * long press action never handles it; Android then taps the tile on release, so holding it switched it on or off.
+     */
+    private static MotionEvent withoutHeldTap(MotionEvent event) {
+        if (event.getActionMasked() != MotionEvent.ACTION_UP || event.getEventTime() - event.getDownTime()
+                < android.view.ViewConfiguration.getLongPressTimeout()) return event;
+        MotionEvent cancel = MotionEvent.obtain(event);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        return cancel;
+    }
+
     View dialogAnchor(String spec, boolean opening) {
         TileView tile = tiles.get(spec);
         if (tile != null && !tile.isShown()) {
@@ -2844,6 +2857,26 @@ final class TileGrid extends ViewGroup {
                 expand.bringToFront();
             }
             requestLayout();
+        }
+
+        private boolean touchesThumbnail;
+
+        /** The tiles in a closed folder run on a tap only, like any other tile; its opener keeps every touch. */
+        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) touchesThumbnail = onThumbnail(event.getX(), event.getY());
+            MotionEvent passed = !editing && touchesThumbnail ? withoutHeldTap(event) : event;
+            boolean handled = super.dispatchTouchEvent(passed);
+            if (passed != event) passed.recycle();
+            return handled;
+        }
+
+        private boolean onThumbnail(float x, float y) {
+            RectF bounds = new RectF();
+            for (int i = 0; i < Math.min(fourFullTiles ? 4 : 3, thumbnails.size()); i++) {
+                thumbnailBounds(i, bounds);
+                if (bounds.contains(x, y)) return true;
+            }
+            return false;
         }
 
         View quickAnchor(String spec) {
@@ -5200,7 +5233,12 @@ final class TileGrid extends ViewGroup {
                 pressDown = false;
                 pressFeedback(false);
             }
-            return super.dispatchTouchEvent(event);
+            // The three-way ringer selector is slid and held; its release still has to land.
+            MotionEvent passed = !editing && source instanceof NativeTile tile && !tile.isThreeStageView(nativeView)
+                    ? withoutHeldTap(event) : event;
+            boolean handled = super.dispatchTouchEvent(passed);
+            if (passed != event) passed.recycle();
+            return handled;
         }
 
         void cancelPress() {
